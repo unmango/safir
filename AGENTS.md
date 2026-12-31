@@ -2,6 +2,26 @@
 
 This file provides guidance to coding agents when working with code in this repository.
 
+## Commands
+
+Run these inside `nix develop` (Linux only), which provides Blood, Clang, Node, Yarn and Postgres.
+
+```sh
+make build    # Build the server into bin/safir and the web UI into web/dist
+make run      # Build, start Postgres and serve http://localhost:8080
+make test     # Start Postgres and run the tests against it
+make check    # Type-check and lint the server
+make db-stop  # Stop Postgres
+```
+
+`make run` and `make test` start a Postgres in `.make/postgres` on port 5433.
+`DATABASE_URL` points the server and the tests at another one.
+`yarn --cwd web dev` serves the web UI with hot reload and proxies `/api` to a running server.
+
+The Blood version is pinned in `package.blood` and `flake.nix`.
+To upgrade, change both, with the archive hashes from the release's `SHA256SUMS.txt`, then run `blood pkg update`.
+`blood guide` documents the language, and `blood show NAME` prints a symbol's source.
+
 ## Agent skills
 
 ### Issue tracker

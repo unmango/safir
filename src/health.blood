@@ -1,0 +1,18 @@
+namespace safir
+
+@derive(std.Json, Copy, Eq, Show)
+pub struct HealthReport { pub postgres_reachable: bool }
+
+@derive(http.Api)
+pub service Health {
+    @http.get(path: "/api/health")
+    fn check() -> HealthReport
+}
+
+pub layer Health.Live: Health needs { sql.Db, std.tasks.Tasks } {
+    fn check() -> HealthReport {
+        // A frozen Postgres accepts connections but never answers.
+        let answer: Option<i64> = try { with_timeout(std.time.millis(2000)) { sql.scalar<i64>("SELECT 1", [])? } }
+        HealthReport { postgres_reachable: answer.is_some() }
+    }
+}

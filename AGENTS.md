@@ -19,8 +19,12 @@ make db-stop  # Stop Postgres
 `DATABASE_URL` points the server and the tests at another one.
 `yarn --cwd web dev` serves the web UI with hot reload and proxies `/api` to a running server.
 
-The Blood version is pinned in `package.blood` and `flake.nix`.
+`nix build` builds the server and the web UI, and `nix build .#image` builds the container image with nix2container.
+After changing `web/yarn.lock` or `package.lock`, update the matching hash in `nix/package.nix`.
+
+The Blood version is pinned in `package.blood` and `nix/blood.nix`.
 To upgrade, change both, with the archive hashes from the release's `SHA256SUMS.txt`, then run `blood pkg update`.
+Then match the AWS-LC archives in `nix/package.nix` to the ones Blood's `pkg/crypto/awslc/package.blood` names.
 `blood guide` documents the language, and `blood show NAME` prints a symbol's source.
 
 release-please opens a release pull request from the Conventional Commits on `main`.

@@ -26,7 +26,7 @@ test: db
 
 test-chart: export KUBECONFIG := $(CURDIR)/.make/kubeconfig
 test-chart:
-	docker build -t safir:test .
+	nix run .#image.copyTo -- docker-daemon:safir:test
 	mkdir -p .make
 	hack/test-chart.sh
 

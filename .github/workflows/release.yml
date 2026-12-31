@@ -31,17 +31,22 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/unmango/safir:${{ needs.release-please.outputs.version }}
+      VERSION: ${{ needs.release-please.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Install Nix
+        uses: unmango/actions/setup-nix@6f2dc16a5ad7e9f39b136c6675ea95873e20bb0a # v2.1.1
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+
+      # skopeo and Helm both read Docker's login.
       - name: Log in to ghcr.io
         run: echo '${{ github.token }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin
 
       - name: Publish the image
-        run: docker build -t "$IMAGE" . && docker push "$IMAGE"
+        run: nix run .#image.copyTo -- "docker://ghcr.io/unmango/safir:$VERSION"
 
-      # Helm reads Docker's login.
       - name: Publish the chart
-        run: helm package charts/safir && helm push safir-*.tgz oci://ghcr.io/unmango/safir
+        run: helm package charts/safir && helm push "safir-$VERSION.tgz" oci://ghcr.io/unmango/safir

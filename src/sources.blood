@@ -26,7 +26,7 @@ pub struct Source {
 }
 
 @derive(std.Json, std.JsonSchema, sql.Row, Eq, Show)
-pub struct File { pub id: str, pub path: str, pub size: u64, pub modified: str }
+pub struct File { pub id: str, pub path: str, pub size: u64, pub modified: str, pub tags: Option<Tags> }
 
 @derive(std.Json, std.JsonSchema)
 pub struct NewSource { pub name: str, pub path: str }
@@ -115,7 +115,7 @@ pub layer Sources.Live(scans: std.sync.Channel<Source>): Sources needs { sql.Db,
 
     fn files(id: str) -> Vec<File> fails { UnknownSource, Failed } {
         let _ = find_source(id)?
-        sql"SELECT id, path, size, modified FROM files WHERE source = $id ORDER BY path".query_as<File>() catch { e => fail failed("$e") }
+        sql"SELECT id, path, size, modified, tags::text FROM files WHERE source = $id ORDER BY path".query_as<File>() catch { e => fail failed("$e") }
     }
 }
 

@@ -3,11 +3,11 @@ namespace safir
 priv const SEEN_BATCH: u64 = 500
 
 /// Runs the scans that `requests` names one at a time, until the scope is cancelled.
-pub fn run_scans(requests: std.sync.Channel<Source>) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
+pub fn run_scans(requests: std.sync.Channel<Source>) needs { sql.Db, SourceFiles, TagReader, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
     while (try requests.recv()) is .Ok(source) { scan(source) }
 }
 
-priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
+priv fn scan(source: Source) needs { sql.Db, SourceFiles, TagReader, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
     let failure: Option<str> = try { record_files(source)?; .None } catch {
         std.sys.IoError { path, kind } => .Some("$path: $kind"),
         std.Malformed { .. } => .Some("the source's id is not a UUID"),
@@ -29,19 +29,31 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.s
 }
 
 priv fn record_files(source: Source)
-    needs { sql.Db, SourceFiles } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
+    needs { sql.Db, SourceFiles, TagReader, std.sys.Stdio } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
 {
     let known: Set<str> = Set.new()
     for path in move sql.column<str>(sql"SELECT path FROM files WHERE source = ${source.id}")? { known.insert(path) }
     let seen: Vec<StoredEvent> = []
     for file in SourceFiles.walk(source.path)? {
+        if std.tasks.scope_cancelled() { fail std.sys.io(.Other { code: std.os.ECANCELED }, source.path) }
         if known.contains(file.path) { continue }
+        let bytes: Vec<u8> = if TagReader.reads(file.path) {
+            SourceFiles.read(source.path, file.path) catch {
+                // Gone since the walk, so there is no file to record.
+                std.sys.IoError { kind: .NotFound, .. } => continue,
+                e => {
+                    std.sys.Stdio.eprintln("safir: can't read tags: $e")
+                    []
+                }
+            }
+        } else { [] }
         seen.push(.FileSeen {
             id: file_id(source.id, file.path)?,
             source: source.id.clone(),
             path: file.path.clone(),
             size: file.size,
             modified: std.time.format_rfc3339(file.modified),
+            tags: TagReader.tags(bytes),
         })
         if seen.len() == SEEN_BATCH { append(std.mem.take(mut seen), .None)? }
     }

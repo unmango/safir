@@ -1,0 +1,25 @@
+namespace safir
+
+test "health reports whether Postgres is reachable" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let database = std.sys.Env.var("DATABASE_URL")
+        assert database.is_some()
+        // Accepts connections and never answers, like a frozen Postgres.
+        let silent = http.listen(5499)?
+        defer { std.sys.Net.close(move silent) ?? () }
+        let cases = [
+            (database ?? "", true),
+            ("postgres://safir@127.0.0.1:1/safir", false),
+            ("postgres://safir@127.0.0.1:5499/safir", false),
+        ]
+        for (url, reachable) in cases {
+            let pool = sql.pg.Pool.open_url(url)?
+            defer pool.close()
+            provide { sql.pg.Pooled(pool), Health.Live, Health.Http.App, http.Call.Loopback } {
+                let started = std.sys.Clock.now()
+                assert Health.Http.Client { base: "http://local" }.check()? == HealthReport { postgres_reachable: reachable }
+                assert std.sys.Clock.now() - started < 5_000_000_000
+            }
+        }
+    }
+}

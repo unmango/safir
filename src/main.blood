@@ -1,0 +1,21 @@
+namespace safir
+
+pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict, sql.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let .Some(url) = std.sys.Env.var("DATABASE_URL") else {
+            std.sys.Stdio.eprintln("safir: set DATABASE_URL to a postgres:// connection string")
+            return 1
+        }
+        let pool = sql.pg.Pool.open_url(url)?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Health.Live, Health.Http.App, WebUi("web/dist") } {
+            let listener = http.listen(8080)?
+            defer { std.sys.Net.close(move listener) ?? () }
+            let signals = std.sys.Signals.open([.Int, .Term])?
+            defer signals.close() ?? ()
+            std.sys.Stdio.eprintln("safir: http://localhost:8080")
+            http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+        }
+        0
+    }
+}

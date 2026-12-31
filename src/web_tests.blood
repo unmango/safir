@@ -1,0 +1,18 @@
+namespace safir
+
+priv layer FixedHealth: Health {
+    fn check() -> HealthReport { HealthReport { postgres_reachable: true } }
+}
+
+test "the web UI serves its page and leaves API paths to the API" {
+    provide { std.sys.MemFs, FixedHealth, Health.Http.App, WebUi("/dist") } {
+        std.sys.Fs.make_dir_all("/dist/assets")?
+        std.sys.write_text("/dist/index.html", "<title>Safir</title>")?
+        std.sys.write_text("/dist/assets/app.js", "let a")?
+        assert http.call_req(http.TestReq.get("/")).body_text()? == "<title>Safir</title>"
+        assert http.call_req(http.TestReq.get("/assets/app.js")).body_text()? == "let a"
+        assert http.call_req(http.TestReq.get("/api/health")).body_text()?.contains("postgres_reachable")
+        assert http.call(.Get, "/missing").status == 404
+        assert http.call(.Post, "/api/health").status == 405
+    }
+}

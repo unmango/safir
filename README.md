@@ -10,3 +10,8 @@ The pre-reboot code is in this repository's history, at commit `46793c5` and on 
 
 Add a source, scan it, and browse the music it holds by artist, album and track.
 Safir only reads from a source.
+
+## Development
+
+Run `nix develop`, then `make run`, and open http://localhost:8080.
+`AGENTS.md` lists the other commands.

@@ -1,0 +1,33 @@
+namespace safir
+
+priv const BATCH: i64 = 1000
+
+pub fn rebuild_views() needs { sql.Db } fails { sql.Error, std.json.Bad } {
+    sql.tx_write { mut tx =>
+        lock_appends(tx)?
+        let _ = tx.exec(sql"DROP TABLE IF EXISTS sources")?
+        let _ = tx.exec(sql"CREATE TABLE sources (id text PRIMARY KEY, name text NOT NULL, path text NOT NULL)")?
+        let position: i64 = 0
+        while true {
+            let rows = read_events(tx, position)?
+            if rows.is_empty() { break }
+            for row in rows {
+                update_views(tx, std.json.decode<StoredEvent>(row.event)?)?
+                position = row.position
+            }
+        }
+    }?
+}
+
+priv fn read_events(tx: sql.Tx, after: i64) -> Vec<StoredRow> needs { sql.Db } fails { sql.Error } {
+    tx.query_as<StoredRow>(sql"SELECT position, jsonb_build_object(type, data)::text AS event
+        FROM stored_events WHERE position > $after ORDER BY position LIMIT $BATCH")?
+}
+
+priv fn update_views(tx: sql.Tx, event: StoredEvent) needs { sql.Db } fails { sql.Error } {
+    match event {
+        .SourceAdded { id, name, path } => {
+            let _ = tx.exec(sql"INSERT INTO sources (id, name, path) VALUES ($id, $name, $path)")?
+        }
+    }
+}

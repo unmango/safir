@@ -4,8 +4,13 @@ priv layer FixedHealth: Health {
     fn check() -> HealthReport { HealthReport { postgres_reachable: true } }
 }
 
+priv layer Sources.Empty: Sources {
+    fn list() -> Vec<Source> { [] }
+    fn add(_source: NewSource) -> Source fails { UnreadablePath } { fail UnreadablePath {} }
+}
+
 test "the web UI serves its page and leaves API paths to the API" {
-    provide { std.sys.MemFs, FixedHealth, Health.Http.App, WebUi("/dist") } {
+    provide { std.sys.MemFs, FixedHealth, Sources.Empty, Api.Live, Api.Http.App, WebUi("/dist") } {
         std.sys.Fs.make_dir_all("/dist/assets")?
         std.sys.write_text("/dist/index.html", "<title>Safir</title>")?
         std.sys.write_text("/dist/assets/app.js", "let a")?

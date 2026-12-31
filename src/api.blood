@@ -1,0 +1,21 @@
+namespace safir
+
+@derive(http.Api)
+@http.Api(prefix: "/api")
+pub service Api {
+    @http.get(path: "/openapi.json")
+    fn openapi() -> std.json.Value
+
+    @http.mount(path: "/health")
+    fn health(mut r: http.At<Health.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/sources")
+    fn sources(mut r: http.At<Sources.Http.Routes>) -> http.Response
+}
+
+pub layer Api.Live: Api needs { Health, Sources } {
+    fn openapi() -> std.json.Value { std.json.Value.parse(openapi_document()) ?? .Null }
+    fn health(mut r: http.At<Health.Http.Routes>) -> http.Response { Health.Http.handle(mut r) }
+    fn sources(mut r: http.At<Sources.Http.Routes>) -> http.Response { Sources.Http.handle(mut r) }
+}
+

@@ -1,0 +1,100 @@
+namespace safir
+
+/// Points at a schema of the test's own, so a test never touches the
+/// development data in the same database.
+priv fn store_url(schema: str) -> str needs { std.sys.Env } {
+    "${std.sys.Env.var("DATABASE_URL") ?? ""}?options=-c%20search_path%3D$schema"
+}
+
+priv fn create_store(schema: str) needs { sql.Db } fails { sql.Error, std.json.Bad } {
+    sql.exec_script("DROP SCHEMA IF EXISTS $schema CASCADE; CREATE SCHEMA $schema")?
+    migrate()?
+    rebuild_views()?
+}
+
+priv fn added(id: str) -> StoredEvent { .SourceAdded { id: id.clone(), name: "Music", path: "/srv/music" } }
+
+priv fn conflicts(event: StoredEvent, unless: KeyQuery) -> bool needs { sql.Db } fails { sql.Error } {
+    try { append([event.clone()], .Some(unless.clone()))?; false } catch { Conflict { .. } => true, _ => ? }
+}
+
+test "a source is added and listed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_sources"))?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Health.Live, Sources.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_sources")?
+            let sources = Sources.Http.Client { base: "http://local/api/sources" }
+            let source = sources.add(NewSource { name: "Music", path: "/tmp" })?
+            assert source.name == "Music" && source.path == "/tmp"
+            assert sources.list()? == [source]
+        }
+    }
+}
+
+test "a source whose path the server can't read is rejected" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_unreadable"))?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Health.Live, Sources.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_unreadable")?
+            for path in ["/no/such/directory", "/etc/hostname", "tmp", ""] {
+                let source = NewSource { name: "Gone", path: path.clone() }
+                assert http.call_req(http.TestReq.post("/api/sources").json(source)).status == 422
+            }
+            assert Sources.Http.Client { base: "http://local/api/sources" }.list()?.is_empty()
+        }
+    }
+}
+
+test "an append fails when a newer event matches its key query" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_conditions"))?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool) } {
+            create_store("test_conditions")?
+            append([added("a")], .None)?
+            assert conflicts(added("b"), KeyQuery { keys: ["source:a"], position: 0 })?
+            assert !conflicts(added("b"), KeyQuery { keys: ["source:a"], position: 1 })?
+            assert !conflicts(added("c"), KeyQuery { keys: ["source:c"], position: 0 })?
+            assert sql.scalar<i64>("SELECT count(*) FROM sources", [])? == 3
+        }
+    }
+}
+
+test "stored events stay readable, and current code stores them the same way" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_stored_events"))?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool), Health.Live, Sources.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_stored_events")?
+            let fixture = std.sys.Fs.read_text("src/stored_events.json")?
+            let _ = sql"INSERT INTO stored_events (type, data, keys)
+                SELECT type, data, keys FROM jsonb_to_recordset($fixture::jsonb) AS e (type text, data jsonb, keys jsonb)".exec()?
+            rebuild_views()?
+            assert Sources.Http.Client { base: "http://local/api/sources" }.list()? == [
+                Source { id: "019b7304-6c00-7000-8000-000000000001", name: "Music", path: "/srv/music" },
+            ]
+
+            let variants = StoredEvent.json_schema().get("oneOf")?.len()
+            assert sql"SELECT count(DISTINCT type) FROM stored_events".scalar<u64>()? == variants
+
+            let rows = sql.tx { mut tx => read_events(tx, 0)? }?
+            let events = [std.json.decode<StoredEvent>(row.event)? for row in rows]
+            create_store("test_stored_events")?
+            append(events, .None)?
+            assert sql"SELECT jsonb_agg(jsonb_build_object('type', type, 'data', data, 'keys', keys) ORDER BY position) = $fixture::jsonb
+                FROM stored_events".scalar<bool>()?
+        }
+    }
+}
+
+test "the OpenAPI document describes every operation" {
+    let document = openapi_document()
+    let _ = std.json.Value.parse(document)?
+    for path in ["/api/health", "/api/sources", "/api/openapi.json"] { assert document.contains("\"$path\"") }
+    let schemas = document.split("\"schemas\":")[1].clone()
+    for reference in document.split("#/components/schemas/").slice(1, document.split("#/components/schemas/").len()) {
+        assert schemas.contains("\"${reference.split("\"")[0]}\":")
+    }
+}

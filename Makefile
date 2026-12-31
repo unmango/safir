@@ -10,7 +10,10 @@ build: server web
 server:
 	blood build -o bin/safir
 
-web: web/node_modules
+web: server web/node_modules
+	@mkdir -p .make
+	bin/safir openapi > .make/openapi.json
+	yarn --cwd web openapi-ts -i ../.make/openapi.json -o src/api
 	yarn --cwd web build
 
 web/node_modules: web/package.json web/yarn.lock

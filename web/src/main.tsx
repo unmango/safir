@@ -1,28 +1,70 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { getApiHealth, getApiSources, postApiSources, type Source } from './api';
 
-function App() {
+function Health() {
   const [status, setStatus] = useState('checking');
 
   useEffect(() => {
-    fetch('/api/health')
-      .then((response) => response.json())
-      .then((health: { postgres_reachable: boolean }) =>
-        setStatus(health.postgres_reachable ? 'reachable' : 'unreachable'),
-      )
-      .catch(() => setStatus('unknown, because the server did not answer'));
+    getApiHealth().then(({ data }) =>
+      setStatus(
+        data ? (data.postgres_reachable ? 'reachable' : 'unreachable') : 'unknown, because the server did not answer',
+      ),
+    );
   }, []);
+
+  return <footer>Postgres: {status}</footer>;
+}
+
+function Sources() {
+  const [sources, setSources] = useState<Source[]>();
+  const [problem, setProblem] = useState<string>();
+
+  useEffect(() => {
+    getApiSources().then(({ data }) => (data ? setSources(data) : setProblem('Safir could not list the sources.')));
+  }, []);
+
+  async function add(form: FormData) {
+    const body = { name: String(form.get('name')), path: String(form.get('path')) };
+    const { data, response } = await postApiSources({ body });
+    if (data) {
+      setSources((sources = []) => [...sources, data]);
+      setProblem(undefined);
+    } else if (response?.status === 422) {
+      setProblem(`Safir can't read ${body.path}. Give the absolute path of a directory on the server.`);
+    } else {
+      setProblem('Safir could not add the source.');
+    }
+  }
 
   return (
     <main>
-      <h1>Safir</h1>
-      <p>Postgres: {status}</p>
+      <h1>Sources</h1>
+      {sources?.length === 0 && <p>No sources yet.</p>}
+      <ul>
+        {sources?.map(({ id, name, path }) => (
+          <li key={id}>
+            {name}: <code>{path}</code>
+          </li>
+        ))}
+      </ul>
+      <form action={add}>
+        <label>
+          Name <input name="name" required />
+        </label>{' '}
+        <label>
+          Path <input name="path" required />
+        </label>{' '}
+        <button>Add source</button>
+      </form>
+      {problem && <p role="alert">{problem}</p>}
     </main>
   );
 }
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Sources />
+    <Health />
   </StrictMode>,
 );

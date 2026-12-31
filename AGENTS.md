@@ -17,6 +17,11 @@ make db-stop  # Stop Postgres
 `make run` and `make test` start a Postgres in `.make/postgres` on port 5433.
 `DATABASE_URL` points the server and the tests at another one.
 `yarn --cwd web dev` serves the web UI with hot reload and proxies `/api` to a running server.
+`make web` generates the web UI's API client in `web/src/api` from `bin/safir openapi`, so run it once before `yarn dev` and again after an API change.
+A new response or body type also needs a line in the `schemas` map in `src/openapi.blood`.
+
+`src/stored_events.json` holds events exactly as Safir stored them.
+Only ever add entries to it, one or more for each new stored event type.
 
 The Blood version is pinned in `package.blood` and `flake.nix`.
 To upgrade, change both, with the archive hashes from the release's `SHA256SUMS.txt`, then run `blood pkg update`.

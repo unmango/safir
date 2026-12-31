@@ -72,5 +72,5 @@ priv fn update_views(tx: sql.Tx, event: StoredEvent) needs { sql.Db } fails { sq
 }
 
 priv fn tags_json(tags: Option<Tags>) -> Option<str> {
-    match tags { .Some(tags) => .Some(std.json.encode(tags)), .None => .None }
+    match tags { .Some(some) => .Some(std.json.encode(some)), .None => .None }
 }

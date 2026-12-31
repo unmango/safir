@@ -1,0 +1,6 @@
+apiVersion: v2
+name: safir
+description: A media management suite
+type: application
+version: 0.0.0
+appVersion: 0.0.0

@@ -11,4 +11,17 @@ database:
   existingSecret: ""
   existingSecretKey: url
 
+# Volumes to mount read-only at /media/<name>. volume takes any Kubernetes volume source:
+#   - name: music
+#     volume:
+#       nfs: { server: nas.local, path: /export/music }
+media: []
+
+# Safir runs as user and group 65534, which must be able to read all media.
+# Prefer supplementalGroups to grant access: fsGroup can change ownership of the files.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
 resources: {}

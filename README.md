@@ -27,6 +27,22 @@ Safir has no accounts, so put your own access control in front of it before you 
 To keep the connection string out of Helm's values, set `database.existingSecret` to a Secret that holds it under the key `url`.
 `database.existingSecretKey` picks another key.
 
+To give Safir music to scan, list volumes under `media` in a values file:
+
+```yaml
+media:
+  - name: music
+    volume:
+      nfs: { server: nas.local, path: /export/music }
+# Only if the files aren't world-readable: a group that can read them.
+podSecurityContext:
+  supplementalGroups: [1000]
+```
+
+`volume` takes any Kubernetes volume source, such as `persistentVolumeClaim` or `hostPath`.
+The chart mounts each one read-only at `/media/<name>`, so add `/media/music` as a source in Safir.
+A scan fails if Safir can't read every folder in the source.
+
 If Postgres offers TLS with a certificate no public authority signed, add `?sslmode=disable` to the connection string.
 
 ## Development

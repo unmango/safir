@@ -1,7 +1,6 @@
 namespace safir
 
-/// Points at a schema of the test's own, so a test never touches the
-/// development data in the same database.
+/// A schema per test keeps tests off the development data in the same database.
 priv fn store_url(schema: str) -> str needs { std.sys.Env } {
     "${std.sys.Env.var("DATABASE_URL") ?? ""}?options=-c%20search_path%3D$schema"
 }

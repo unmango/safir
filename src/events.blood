@@ -1,7 +1,6 @@
 namespace safir
 
-/// A new field needs `@std.Json(omit_empty: true)`, or events stored without it
-/// would no longer match what this code stores.
+/// A new field needs `@std.Json(omit_empty: true)` to keep matching events stored without it.
 @derive(std.Json, std.JsonSchema, Eq, Show)
 pub enum StoredEvent {
     SourceAdded { id: str, name: str, path: str },
@@ -51,13 +50,11 @@ pub fn migrate() needs { sql.Db } fails { sql.Error } {
     ])?
 }
 
-/// The position of the newest stored event. Read it before the view a condition
-/// rests on, so that an event the view missed is always newer.
+/// Read this before the view a condition rests on, so an event the view missed is always newer.
 pub fn last_position() -> i64 needs { sql.Db } fails { sql.Error } {
     sql"SELECT coalesce(max(position), 0) FROM stored_events".scalar<i64>()?
 }
 
-/// Appends `events` and updates the views in one transaction.
 /// Fails with `Conflict` when a stored event already matches `unless`.
 pub fn append(events: Vec<StoredEvent>, unless: Option<KeyQuery>) needs { sql.Db } fails { sql.Error, Conflict } {
     sql.tx_write { mut tx =>
@@ -79,8 +76,7 @@ pub fn append(events: Vec<StoredEvent>, unless: Option<KeyQuery>) needs { sql.Db
     }?
 }
 
-// One append at a time keeps positions in commit order, so a reader that
-// remembers its position never skips an event.
+// Positions must follow commit order, or a reader that remembers its position skips events.
 priv fn lock_appends(tx: sql.Tx) needs { sql.Db } fails { sql.Error } {
     let _ = tx.exec(sql"LOCK TABLE stored_events IN EXCLUSIVE MODE")?
 }

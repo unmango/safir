@@ -6,7 +6,7 @@ metadata:
     app.kubernetes.io/name: safir
     app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
-  # Safir runs as a single instance, so an upgrade stops the old pod first.
+  # Safir runs as a single instance.
   replicas: 1
   strategy:
     type: Recreate

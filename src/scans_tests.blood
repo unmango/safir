@@ -2,7 +2,7 @@ namespace safir
 
 priv struct MemoryFile { path: str, bytes: Vec<u8>, modified: std.time.Timestamp, read_failure: Option<std.sys.IoKind> }
 
-/// An in-memory source at `/memory`. `None` is an unmounted disk.
+/// `None` is an unmounted disk.
 priv layer MemoryFiles(disk: std.sync.Shared<std.sync.Mutex<Option<Vec<MemoryFile>>>>): SourceFiles {
     fn check(root: str) fails { std.sys.IoError } { if root != "/memory" { fail std.sys.io(.NotFound, root) } }
 
@@ -40,7 +40,6 @@ priv fn memory_file(path: str, bytes: Vec<u8>, read_failure: Option<std.sys.IoKi
 @derive(Copy, Show)
 priv struct StillRunning {}
 
-/// Waits for the scan of the only source to end.
 priv fn scanned(sources: Sources.Http.Client) -> Source needs { http.Call, std.sys.Clock } fails { http.ClientError, StillRunning } {
     for _ in 0..500 {
         let source = sources.list()?[0].clone()

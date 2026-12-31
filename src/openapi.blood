@@ -31,8 +31,7 @@ priv struct Response { description: str, @std.Json(omit_empty: true) content: Op
 @derive(std.Json)
 priv struct Media { schema: std.json.Value }
 
-/// The OpenAPI document for `Api`. The one from `http.openapi` leaves out the
-/// bodies and schemas a typed client needs.
+/// `http.openapi` leaves out the bodies and schemas a typed client needs.
 pub fn openapi_document() -> str {
     let paths: Map<str, Map<str, Operation>> = Map.new()
     for endpoint in Api.Http.contract().endpoints {

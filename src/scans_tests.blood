@@ -116,7 +116,6 @@ test "a source runs one scan at a time, and a restart fails the one it interrupt
     }
 }
 
-/// A source at `/endless` whose walk ends only when it is cancelled. Any other source holds one file.
 priv layer EndlessFiles(walking: std.sync.Channel<bool>): SourceFiles needs { std.tasks.Tasks } {
     fn check(_root: str) fails { std.sys.IoError } {}
 
@@ -157,7 +156,7 @@ test "removing a source stops its scan and drops its files, and keeps its stored
                 assert http.call(.Delete, "/api/sources/$endless").status == 404
                 assert http.call(.Post, "/api/sources/$endless/scans").status == 404
 
-                // The only worker takes this scan once the first one has stopped.
+                // The only worker is free for this scan once the first one stops.
                 let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
                 let _ = sources.scan(id)?
                 assert scanned(sources)?.scan_status is .Completed

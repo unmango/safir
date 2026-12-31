@@ -23,10 +23,10 @@ priv fn StoredEvent.keys(event: StoredEvent) -> Vec<str> {
 @derive(sql.Row)
 priv struct StoredRow { position: i64, event: str }
 
-/// Matches the events after `position` that carry every one of `keys`, of any type unless `type_name` gives one.
+/// Matches the events after `position` that carry every one of `keys`.
 pub struct KeyQuery { pub keys: Vec<str>, pub position: i64, pub type_name: Option<str> = .None }
 
-/// The condition for every append of a scan. Its own events carry the same key, so the type tells them apart.
+// A scan's events carry the same key, so only the type tells a removal apart.
 pub fn removal_of(source: str) -> KeyQuery {
     KeyQuery { keys: ["source:$source"], position: 0, type_name: .Some("SourceRemoved") }
 }
@@ -47,7 +47,6 @@ pub fn migrate() needs { sql.Db } fails { sql.Error } {
             );
             CREATE INDEX stored_events_keys ON stored_events USING gin (keys jsonb_path_ops)",
         },
-        // Without it, each append of a scan would read every event of the source to look for its removal.
         sql.Migration { version: 2, name: "stored_events_type", up: "CREATE INDEX stored_events_type ON stored_events (type)" },
     ])?
 }

@@ -28,7 +28,6 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.s
     }
 }
 
-/// Records the files a walk finds, and fails with `Conflict` once the source is removed.
 priv fn record_files(source: Source)
     needs { sql.Db, SourceFiles, std.tasks.Tasks } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
 {
@@ -56,7 +55,7 @@ priv fn walk_unless_removed(source: Source) -> Vec<FoundFile>
     fail_if_removed(source.id)?
     scope {
         let walk = fork { SourceFiles.walk(root)? }
-        // A long walk appends nothing, so no append condition can stop it.
+        // A walk appends nothing, so no append condition can stop it.
         try {
             while !walk.is_finished() {
                 fail_if_removed(source.id)?

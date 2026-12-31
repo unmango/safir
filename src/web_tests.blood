@@ -7,6 +7,8 @@ priv layer FixedHealth: Health {
 priv layer Sources.Empty: Sources {
     fn list() -> Vec<Source> { [] }
     fn add(_source: NewSource) -> Source fails { UnreadablePath } { fail UnreadablePath {} }
+    fn scan(_id: str) -> Source fails { UnknownSource } { fail UnknownSource {} }
+    fn files(_id: str) -> Vec<File> { [] }
 }
 
 test "the web UI serves its page and leaves API paths to the API" {

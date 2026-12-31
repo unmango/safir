@@ -5,8 +5,23 @@ priv const BATCH: i64 = 1000
 pub fn rebuild_views() needs { sql.Db } fails { sql.Error, std.json.Bad } {
     sql.tx_write { mut tx =>
         lock_appends(tx)?
-        let _ = tx.exec(sql"DROP TABLE IF EXISTS sources")?
-        let _ = tx.exec(sql"CREATE TABLE sources (id text PRIMARY KEY, name text NOT NULL, path text NOT NULL)")?
+        let _ = tx.exec(sql"DROP TABLE IF EXISTS sources, files")?
+        let _ = tx.exec(sql"CREATE TABLE sources (
+            id text PRIMARY KEY,
+            name text NOT NULL,
+            path text NOT NULL,
+            scan_status text NOT NULL DEFAULT 'never',
+            scan_failure text,
+            last_completed text
+        )")?
+        let _ = tx.exec(sql"CREATE TABLE files (
+            id text PRIMARY KEY,
+            source text NOT NULL,
+            path text NOT NULL,
+            size bigint NOT NULL,
+            modified text NOT NULL,
+            UNIQUE (source, path)
+        )")?
         let position: i64 = 0
         while true {
             let rows = read_events(tx, position)?
@@ -28,6 +43,19 @@ priv fn update_views(tx: sql.Tx, event: StoredEvent) needs { sql.Db } fails { sq
     match event {
         .SourceAdded { id, name, path } => {
             let _ = tx.exec(sql"INSERT INTO sources (id, name, path) VALUES ($id, $name, $path)")?
+        }
+        .ScanStarted { source, .. } => {
+            let _ = tx.exec(sql"UPDATE sources SET scan_status = 'running', scan_failure = NULL WHERE id = $source")?
+        }
+        .ScanCompleted { source, at } => {
+            let _ = tx.exec(sql"UPDATE sources SET scan_status = 'completed', last_completed = $at WHERE id = $source")?
+        }
+        .ScanFailed { source, reason, .. } => {
+            let _ = tx.exec(sql"UPDATE sources SET scan_status = 'failed', scan_failure = $reason WHERE id = $source")?
+        }
+        .FileSeen { id, source, path, size, modified } => {
+            let _ = tx.exec(sql"INSERT INTO files (id, source, path, size, modified)
+                VALUES ($id, $source, $path, $size, $modified)")?
         }
     }
 }

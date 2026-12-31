@@ -5,11 +5,17 @@ namespace safir
 @derive(std.Json, std.JsonSchema, Eq, Show)
 pub enum StoredEvent {
     SourceAdded { id: str, name: str, path: str },
+    ScanStarted { source: str, at: str },
+    ScanCompleted { source: str, at: str },
+    ScanFailed { source: str, at: str, reason: str },
+    FileSeen { id: str, source: str, path: str, size: u64, modified: str },
 }
 
 priv fn StoredEvent.keys(event: StoredEvent) -> Vec<str> {
     match event {
         .SourceAdded { id, .. } => ["source:$id"],
+        .ScanStarted { source, .. } | .ScanCompleted { source, .. } | .ScanFailed { source, .. } => ["source:$source"],
+        .FileSeen { id, source, .. } => ["source:$source", "file:$id"],
     }
 }
 
@@ -36,6 +42,12 @@ pub fn migrate() needs { sql.Db } fails { sql.Error } {
             CREATE INDEX stored_events_keys ON stored_events USING gin (keys jsonb_path_ops)",
         },
     ])?
+}
+
+/// The position of the newest stored event. Read it before the view a condition
+/// rests on, so that an event the view missed is always newer.
+pub fn last_position() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT coalesce(max(position), 0) FROM stored_events".scalar<i64>()?
 }
 
 /// Appends `events` and updates the views in one transaction.

@@ -1,0 +1,67 @@
+namespace safir
+
+/// A file as a walk found it, with its path relative to the source's root.
+@derive(Eq, Show)
+pub struct FoundFile { pub path: str, pub size: u64, pub modified: std.time.Timestamp }
+
+/// The source port. Safir never writes to a source, so it has no write operation.
+pub shareable service SourceFiles {
+    /// Fails when `root` isn't a source this adapter can read.
+    fn check(root: str) fails { std.sys.IoError }
+
+    /// Lists every file under `root`, and fails when any part of it can't be read.
+    fn walk(root: str) -> Vec<FoundFile> fails { std.sys.IoError }
+
+    fn read(root: str, path: str) -> Vec<u8> fails { std.sys.IoError }
+}
+
+pub layer DirectoryFiles: SourceFiles needs { std.sys.Fs } {
+    fn check(root: str) fails { std.sys.IoError } {
+        // A relative path would change meaning with the server's working directory.
+        if !root.starts_with("/") { fail std.sys.io(.Invalid, root) }
+        let _ = std.sys.Fs.list(root)?
+    }
+
+    fn walk(root: str) -> Vec<FoundFile> fails { std.sys.IoError } {
+        let found: Vec<FoundFile> = []
+        let directories: Vec<str> = [""]
+        while (try directories.pop()) is .Ok(directory) {
+            if std.tasks.scope_cancelled() { fail std.sys.io(.Other { code: std.os.ECANCELED }, root) }
+            let listing = std.sys.Fs.list_lossless("$root/$directory")?
+            // Stored events are JSON, which can't hold such a name.
+            if listing.invalid.len() > 0 {
+                let name = std.path.OsPath.from_bytes(listing.invalid[0]).display_safe()
+                fail std.sys.io(.Invalid, "$root/$directory$name (not UTF-8)")
+            }
+            for entry in listing.entries {
+                let path = "$directory${entry.name}"
+                if entry.kind is .Dir { directories.push("$path/"); continue }
+                // Following a link to a directory could loop, so a walk only follows links to files.
+                let stat = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("$root/$path")) catch {
+                    std.sys.IoError { kind: .NotFound, .. } => continue,
+                    _ => ?,
+                }
+                if stat.kind is .File { found.push(FoundFile { path, size: stat.len, modified: stat.modified }) }
+            }
+        }
+        found
+    }
+
+    fn read(root: str, path: str) -> Vec<u8> fails { std.sys.IoError } { std.sys.Fs.read("$root/$path")? }
+}
+
+/// The version 5 UUID of `path` in the source's namespace, so a file that comes
+/// back keeps its id.
+pub fn file_id(source: str, path: str) -> str fails { std.Malformed } {
+    let namespace_id = std.Uuid.parse(source)?
+    let name: [u8; 16] = [0u8; 16]
+    std.bytes.store_u64_be_slice(mut name, 0, namespace_id.hi)
+    std.bytes.store_u64_be_slice(mut name, 8, namespace_id.lo)
+    let bytes = name.to_vec()
+    bytes.append_copy(std.bytes.of_str(path))
+    let hash = std.crypto.sha1(bytes)
+    std.Uuid {
+        hi: (std.bytes.load_u64_be(hash, 0) & 0xffffffffffff0fff) | 0x5000,
+        lo: (std.bytes.load_u64_be(hash, 8) & std.uuid.LOW_BITS) | std.uuid.VARIANT,
+    }.text()
+}

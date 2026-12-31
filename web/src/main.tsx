@@ -1,6 +1,6 @@
 import { type FormEvent, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { getApiHealth, getApiSources, postApiSources, type Source } from './api';
+import { getApiHealth, getApiSources, postApiSources, postApiSourcesByIdScans, type Source } from './api';
 
 function Health() {
   const [status, setStatus] = useState('checking');
@@ -16,14 +16,44 @@ function Health() {
   return <footer>Postgres: {status}</footer>;
 }
 
+function scanSummary({ scan_status, scan_failure, last_completed }: Source) {
+  const last = last_completed && `last completed ${new Date(last_completed).toLocaleString()}`;
+  const status = {
+    never: 'never scanned',
+    running: 'scanning',
+    completed: 'scanned',
+    failed: `scan failed: ${scan_failure}`,
+  }[scan_status];
+  return [status, last].filter(Boolean).join(', ');
+}
+
 function Sources() {
   const [sources, setSources] = useState<Source[]>();
   const [problem, setProblem] = useState<string>();
   const [adding, setAdding] = useState(false);
 
+  async function refresh() {
+    const { data } = await getApiSources();
+    if (data) setSources(data);
+    else setProblem('Safir could not list the sources.');
+  }
+
   useEffect(() => {
-    getApiSources().then(({ data }) => (data ? setSources(data) : setProblem('Safir could not list the sources.')));
+    refresh();
   }, []);
+
+  const scanning = sources?.some(({ scan_status }) => scan_status === 'running');
+  useEffect(() => {
+    if (!scanning) return;
+    const timer = setInterval(refresh, 1000);
+    return () => clearInterval(timer);
+  }, [scanning]);
+
+  async function scan({ id, name }: Source) {
+    const { data, response } = await postApiSourcesByIdScans({ path: { id } });
+    setProblem(data || response?.status === 409 ? undefined : `Safir could not scan ${name}.`);
+    await refresh();
+  }
 
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -49,9 +79,12 @@ function Sources() {
       <h1>Sources</h1>
       {sources?.length === 0 && <p>No sources yet.</p>}
       <ul>
-        {sources?.map(({ id, name, path }) => (
-          <li key={id}>
-            {name}: <code>{path}</code>
+        {sources?.map((source) => (
+          <li key={source.id}>
+            {source.name}: <code>{source.path}</code> ({scanSummary(source)}){' '}
+            <button disabled={source.scan_status === 'running'} onClick={() => scan(source)}>
+              Scan
+            </button>
           </li>
         ))}
       </ul>

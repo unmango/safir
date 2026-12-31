@@ -59,9 +59,18 @@ priv fn update_views(tx: sql.Tx, event: StoredEvent) needs { sql.Db } fails { sq
             let _ = tx.exec(sql"UPDATE sources SET scan_status = 'failed', scan_failure = $reason WHERE id = $source")?
         }
         .FileSeen { id, source, path, size, modified, tags } => {
-            let json: Option<str> = match tags { .Some(tags) => .Some(std.json.encode(tags)), .None => .None }
             let _ = tx.exec(sql"INSERT INTO files (id, source, path, size, modified, tags)
-                VALUES ($id, $source, $path, $size, $modified, $json::jsonb)")?
+                VALUES ($id, $source, $path, $size, $modified, ${tags_json(tags)}::jsonb)")?
+        }
+        .FileChanged { id, size, modified, tags, .. } => {
+            let _ = tx.exec(sql"UPDATE files SET size = $size, modified = $modified, tags = ${tags_json(tags)}::jsonb WHERE id = $id")?
+        }
+        .FileGone { id, .. } => {
+            let _ = tx.exec(sql"DELETE FROM files WHERE id = $id")?
         }
     }
+}
+
+priv fn tags_json(tags: Option<Tags>) -> Option<str> {
+    match tags { .Some(tags) => .Some(std.json.encode(tags)), .None => .None }
 }

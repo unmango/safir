@@ -43,5 +43,55 @@
     "type": "SourceRemoved",
     "data": { "id": "019b7304-6c00-7000-8000-000000000002" },
     "keys": ["source:019b7304-6c00-7000-8000-000000000002"]
+  },
+  {
+    "type": "ScanStarted",
+    "data": { "source": "019b7304-6c00-7000-8000-000000000001", "at": "2026-12-31T10:00:00Z" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001"]
+  },
+  {
+    "type": "FileChanged",
+    "data": { "id": "b77c2e2f-c024-54a0-94d9-5026224feaf4", "source": "019b7304-6c00-7000-8000-000000000001", "path": "Artist/Album/01 Överture.flac", "size": 31415999, "modified": "2026-12-31T09:30:00Z" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001", "file:b77c2e2f-c024-54a0-94d9-5026224feaf4"]
+  },
+  {
+    "type": "FileSeen",
+    "data": { "id": "9e45fc45-8013-501c-aeab-2ce4722e6325", "source": "019b7304-6c00-7000-8000-000000000001", "path": "Artist/Album/02 Finale.mp3", "size": 2718281, "modified": "2026-12-31T09:45:00Z" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001", "file:9e45fc45-8013-501c-aeab-2ce4722e6325"]
+  },
+  {
+    "type": "ScanCompleted",
+    "data": { "source": "019b7304-6c00-7000-8000-000000000001", "at": "2026-12-31T10:00:01Z" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001"]
+  },
+  {
+    "type": "ScanStarted",
+    "data": { "source": "019b7304-6c00-7000-8000-000000000001", "at": "2026-12-31T11:00:00Z" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001"]
+  },
+  {
+    "type": "FileGone",
+    "data": { "id": "9e45fc45-8013-501c-aeab-2ce4722e6325", "source": "019b7304-6c00-7000-8000-000000000001", "path": "Artist/Album/02 Finale.mp3" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001", "file:9e45fc45-8013-501c-aeab-2ce4722e6325"]
+  },
+  {
+    "type": "ScanCompleted",
+    "data": { "source": "019b7304-6c00-7000-8000-000000000001", "at": "2026-12-31T11:00:01Z" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001"]
+  },
+  {
+    "type": "ScanStarted",
+    "data": { "source": "019b7304-6c00-7000-8000-000000000001", "at": "2026-12-31T12:00:00Z" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001"]
+  },
+  {
+    "type": "ScanFailed",
+    "data": { "source": "019b7304-6c00-7000-8000-000000000001", "at": "2026-12-31T12:00:01Z", "reason": "/srv/music/: Permission denied" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001"]
+  },
+  {
+    "type": "FileChanged",
+    "data": { "id": "35ef9eea-8f85-546f-b530-8f3097a33810", "source": "019b7304-6c00-7000-8000-000000000001", "path": "Artist/Album/02 Human Behaviour.flac", "size": 268, "modified": "2026-12-31T09:30:00Z", "tags": { "artist": "Björk", "album_artist": "Björk & Guests", "album": "Début", "title": "Human Behaviour", "track_number": "1/11", "disc_number": "1", "year": "1993" } },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001", "file:35ef9eea-8f85-546f-b530-8f3097a33810"]
   }
 ]

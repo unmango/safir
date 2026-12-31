@@ -1,25 +1,26 @@
 namespace safir
 
-priv const SEEN_BATCH: u64 = 500
+priv const OBSERVED_BATCH: u64 = 500
 
 pub fn run_scans(requests: std.sync.Channel<Source>) needs { sql.Db, SourceFiles, TagReader, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
     while (try requests.recv()) is .Ok(source) { scan(source) }
 }
 
 priv fn scan(source: Source) needs { sql.Db, SourceFiles, TagReader, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
-    let failure: Option<str> = try { record_files(source)?; .None } catch {
+    let last_events: Vec<StoredEvent> = []
+    let failure: Option<str> = try { last_events = record_files(source)?; .None } catch {
         std.sys.IoError { path, kind } => .Some("$path: $kind"),
         std.Malformed { .. } => .Some("the source's id is not a UUID"),
         Conflict { .. } => return,
         e => .Some("$e"),
     }
-    let ended: StoredEvent = match failure {
+    last_events.push(match failure {
         .Some(reason) => .ScanFailed { source: source.id.clone(), at: now(), reason: reason.clone() },
         .None => .ScanCompleted { source: source.id.clone(), at: now() },
-    }
+    })
     // Without its last event a scan would count as running.
     while !std.tasks.scope_cancelled() {
-        try { append([ended.clone()], .Some(removal_of(source.id)))?; return } catch {
+        try { append(last_events, .Some(removal_of(source.id)))?; return } catch {
             Conflict { .. } => return,
             e => std.sys.Stdio.eprintln("safir: can't record the end of a scan: $e"),
         }
@@ -27,18 +28,25 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, TagReader, std.tasks.T
     }
 }
 
-priv fn record_files(source: Source)
+priv fn record_files(source: Source) -> Vec<StoredEvent>
     needs { sql.Db, SourceFiles, TagReader, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
 {
-    let known: Set<str> = Set.new()
-    for path in move sql.column<str>(sql"SELECT path FROM files WHERE source = ${source.id}")? { known.insert(path) }
-    let seen: Vec<StoredEvent> = []
-    for file in walk_unless_removed(source)? {
+    let unseen: Map<str, File> = Map.new()
+    for file in sql"SELECT id, path, size, modified, tags::text FROM files WHERE source = ${source.id}".query_as<File>()? {
+        unseen.insert(file.path.clone(), file.clone())
+    }
+    let observed: Vec<StoredEvent> = []
+    let found = walk_unless_removed(source)?
+    // An unmounted disk leaves an empty directory behind.
+    if found.is_empty() && !unseen.is_empty() { fail std.sys.io(.NotFound, "${source.path} (empty, but it had files before)") }
+    for file in found {
         if std.tasks.scope_cancelled() { fail std.sys.io(.Other { code: std.os.ECANCELED }, source.path) }
-        if known.contains(file.path) { continue }
-        let bytes: Vec<u8> = if TagReader.reads(file.path) {
+        let (path, size, modified) = (file.path.clone(), file.size, std.time.format_rfc3339(file.modified))
+        let known = unseen.remove(path)
+        if known is .Some(file) && file.size == size && file.modified == modified { continue }
+        let bytes: Vec<u8> = if TagReader.reads(path) {
             fail_if_removed(source.id)?
-            SourceFiles.read(source.path, file.path) catch {
+            SourceFiles.read(source.path, path) catch {
                 // Deleted since the walk.
                 std.sys.IoError { kind: .NotFound, .. } => continue,
                 e => {
@@ -47,17 +55,16 @@ priv fn record_files(source: Source)
                 }
             }
         } else { [] }
-        seen.push(.FileSeen {
-            id: file_id(source.id, file.path)?,
-            source: source.id.clone(),
-            path: file.path.clone(),
-            size: file.size,
-            modified: std.time.format_rfc3339(file.modified),
-            tags: TagReader.tags(bytes),
+        let tags = TagReader.tags(bytes)
+        observed.push(match known {
+            .Some(file) => .FileChanged { id: file.id.clone(), source: source.id.clone(), path, size, modified, tags }
+            .None => .FileSeen { id: file_id(source.id, path)?, source: source.id.clone(), path, size, modified, tags }
         })
-        if seen.len() == SEEN_BATCH { append(std.mem.take(mut seen), .Some(removal_of(source.id)))? }
+        if observed.len() == OBSERVED_BATCH { append(std.mem.take(mut observed), .Some(removal_of(source.id)))? }
     }
-    append(seen, .Some(removal_of(source.id)))?
+    append(observed, .Some(removal_of(source.id)))?
+    // Only a completed scan can report a file gone.
+    [.FileGone { id: file.id.clone(), source: source.id.clone(), path: file.path.clone() } for file in unseen.values()]
 }
 
 priv fn walk_unless_removed(source: Source) -> Vec<FoundFile>

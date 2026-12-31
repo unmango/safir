@@ -2,7 +2,6 @@ namespace safir
 
 priv const SEEN_BATCH: u64 = 500
 
-/// Runs the scans that `requests` names one at a time, until the scope is cancelled.
 pub fn run_scans(requests: std.sync.Channel<Source>) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
     while (try requests.recv()) is .Ok(source) { scan(source) }
 }
@@ -18,7 +17,7 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.s
         .Some(reason) => .ScanFailed { source: source.id.clone(), at: now(), reason: reason.clone() },
         .None => .ScanCompleted { source: source.id.clone(), at: now() },
     }
-    // Without its last event a scan would count as running, so keep trying.
+    // Without its last event a scan would count as running.
     while !std.tasks.scope_cancelled() {
         try { append([ended.clone()], .Some(removal_of(source.id)))?; return } catch {
             Conflict { .. } => return,
@@ -70,7 +69,6 @@ priv fn fail_if_removed(source: str) needs { sql.Db } fails { sql.Error, Conflic
     if !sql"SELECT EXISTS (SELECT FROM sources WHERE id = $source)".scalar<bool>()? { fail Conflict {} }
 }
 
-/// Records every scan that was running when Safir last stopped as failed.
 pub fn fail_interrupted_scans() needs { sql.Db, std.sys.Clock } fails { sql.Error, Conflict } {
     let sources = sql.column<str>(sql"SELECT id FROM sources WHERE scan_status = 'running'")?
     append([.ScanFailed { source, at: now(), reason: "Safir stopped during the scan" } for source in move sources], .None)?

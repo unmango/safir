@@ -8,8 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  # Opens or updates the release pull request, and tags the release once it merges.
-  # The release App's token lets CI run on that pull request.
+  # The release App's token lets CI run on the release pull request.
   release-please:
     uses: unmango/actions/.github/workflows/release-please.yml@6f2dc16a5ad7e9f39b136c6675ea95873e20bb0a # v2.1.1
     permissions:

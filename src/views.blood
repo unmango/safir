@@ -44,6 +44,10 @@ priv fn update_views(tx: sql.Tx, event: StoredEvent) needs { sql.Db } fails { sq
         .SourceAdded { id, name, path } => {
             let _ = tx.exec(sql"INSERT INTO sources (id, name, path) VALUES ($id, $name, $path)")?
         }
+        .SourceRemoved { id } => {
+            let _ = tx.exec(sql"DELETE FROM files WHERE source = $id")?
+            let _ = tx.exec(sql"DELETE FROM sources WHERE id = $id")?
+        }
         .ScanStarted { source, .. } => {
             let _ = tx.exec(sql"UPDATE sources SET scan_status = 'running', scan_failure = NULL WHERE id = $source")?
         }

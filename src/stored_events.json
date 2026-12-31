@@ -28,5 +28,15 @@
     "type": "ScanFailed",
     "data": { "source": "019b7304-6c00-7000-8000-000000000001", "at": "2026-12-31T09:00:01Z", "reason": "/srv/music/: No such file or directory" },
     "keys": ["source:019b7304-6c00-7000-8000-000000000001"]
+  },
+  {
+    "type": "SourceAdded",
+    "data": { "id": "019b7304-6c00-7000-8000-000000000002", "name": "Old music", "path": "/srv/old" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000002"]
+  },
+  {
+    "type": "SourceRemoved",
+    "data": { "id": "019b7304-6c00-7000-8000-000000000002" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000002"]
   }
 ]

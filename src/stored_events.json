@@ -93,5 +93,10 @@
     "type": "FileChanged",
     "data": { "id": "35ef9eea-8f85-546f-b530-8f3097a33810", "source": "019b7304-6c00-7000-8000-000000000001", "path": "Artist/Album/02 Human Behaviour.flac", "size": 268, "modified": "2026-12-31T09:30:00Z", "tags": { "artist": "Björk", "album_artist": "Björk & Guests", "album": "Début", "title": "Human Behaviour", "track_number": "1/11", "disc_number": "1", "year": "1993" } },
     "keys": ["source:019b7304-6c00-7000-8000-000000000001", "file:35ef9eea-8f85-546f-b530-8f3097a33810"]
+  },
+  {
+    "type": "FileChanged",
+    "data": { "id": "35ef9eea-8f85-546f-b530-8f3097a33810", "source": "019b7304-6c00-7000-8000-000000000001", "path": "Artist/Album/02 Human Behaviour.flac", "size": 269, "modified": "2026-12-31T10:30:00Z", "tags": { "artist": "Björk", "album_artist": "Björk & Guests", "album": "Début", "title": "Human Behaviour", "track_number": "1/11", "disc_number": "1", "year": "1993", "all": { "ARTIST": ["Björk", "Nellee Hooper"], "GENRE": ["Electronic"] } } },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001", "file:35ef9eea-8f85-546f-b530-8f3097a33810"]
   }
 ]

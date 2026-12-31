@@ -10,6 +10,8 @@ pub struct Tags {
     @std.Json(omit_empty: true) pub track_number: Option<str>,
     @std.Json(omit_empty: true) pub disc_number: Option<str>,
     @std.Json(omit_empty: true) pub year: Option<str>,
+    /// Every value in the file's order, by upper-case name.
+    @std.Json(omit_empty: true) pub all: Map<str, Vec<str>>,
 }
 
 impl sql.FromVal for Tags {
@@ -19,7 +21,7 @@ impl sql.FromVal for Tags {
 }
 
 // `pg` rejects messages over 64 MiB, and one rejected event fails the whole scan.
-priv const MAX_TAG_BYTES: u64 = 4096
+priv const MAX_TAG_BYTES: u64 = 1048576
 
 pub shareable service TagReader {
     /// Saves a scan from reading files this adapter has no tags for.
@@ -33,7 +35,8 @@ pub layer FlacTags: TagReader {
 
     fn tags(bytes: [u8]) -> Option<Tags> {
         let comments = flac_comments(bytes)?
-        let tags = Tags {
+        if comments.is_empty() { return .None }
+        .Some(Tags {
             artist: first(comments, ["ARTIST"]),
             album_artist: first(comments, ["ALBUMARTIST", "ALBUM ARTIST"]),
             album: first(comments, ["ALBUM"]),
@@ -41,13 +44,12 @@ pub layer FlacTags: TagReader {
             track_number: first(comments, ["TRACKNUMBER"]),
             disc_number: first(comments, ["DISCNUMBER"]),
             year: year(first(comments, ["DATE"])),
-        }
-        let untagged = Tags { artist: .None, album_artist: .None, album: .None, title: .None, track_number: .None, disc_number: .None, year: .None }
-        if tags == untagged { .None } else { .Some(tags) }
+            all: comments,
+        })
     }
 }
 
-priv fn flac_comments(bytes: [u8]) -> Option<Map<str, str>> {
+priv fn flac_comments(bytes: [u8]) -> Option<Map<str, Vec<str>>> {
     let reader = std.bytes.Reader.new(bytes)
     if reader.take(4)? != b"fLaC" { return .None }
     while true {
@@ -59,24 +61,30 @@ priv fn flac_comments(bytes: [u8]) -> Option<Map<str, str>> {
     .None
 }
 
-priv fn vorbis_comments(block: std.bytes.Reader) -> Option<Map<str, str>> {
+priv fn vorbis_comments(block: std.bytes.Reader) -> Option<Map<str, Vec<str>>> {
     let reader = block
-    let comments: Map<str, str> = Map.new()
+    let comments: Map<str, Vec<str>> = Map.new()
+    let budget = MAX_TAG_BYTES
     reader.skip(reader.u32_le()?.to_u64())?
     for _ in 0..reader.u32_le()? {
-        let comment = std.bytes.to_str(reader.take(reader.u32_le()?.to_u64())?) ?? continue
-        let pair = comment.split_once("=") ?? continue
+        let bytes = reader.take(reader.u32_le()?.to_u64())?
+        if bytes.len() > budget { continue }
         // Postgres can't store a NUL in JSON.
-        if pair.after.is_empty() || pair.after.len() > MAX_TAG_BYTES || pair.after.contains("\0") { continue }
+        let comment = std.text.from_utf8_lossy(bytes).replace("\0", "\u{FFFD}")
+        let pair = comment.split_once("=") ?? continue
+        if pair.after.is_empty() { continue }
+        budget -= bytes.len()
         let name = std.text.upper(pair.before)
-        if !comments.contains(name) { comments.insert(name, pair.after.clone()) }
+        let values = comments.remove(name) ?? []
+        values.push(pair.after.clone())
+        comments.insert(name, values)
     }
     .Some(comments)
 }
 
-priv fn first(comments: Map<str, str>, names: Vec<str>) -> Option<str> {
+priv fn first(comments: Map<str, Vec<str>>, names: Vec<str>) -> Option<str> {
     for name in names {
-        return .Some(comments.get(name) ?? continue)
+        return .Some((comments.get(name) ?? continue)[0].clone())
     }
     .None
 }

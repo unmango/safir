@@ -7,6 +7,7 @@ priv layer FixedHealth: Health {
 priv layer Sources.Empty: Sources {
     fn list() -> Vec<Source> { [] }
     fn add(_source: NewSource) -> Source fails { UnreadablePath } { fail UnreadablePath {} }
+    fn remove(_id: str) -> () fails { UnknownSource } { fail UnknownSource {} }
     fn scan(_id: str) -> Source fails { UnknownSource } { fail UnknownSource {} }
     fn files(_id: str) -> Vec<File> { [] }
 }

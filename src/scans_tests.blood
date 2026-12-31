@@ -116,6 +116,65 @@ test "a source runs one scan at a time, and a restart fails the one it interrupt
     }
 }
 
+priv layer EndlessFiles(walking: std.sync.Channel<bool>): SourceFiles needs { std.tasks.Tasks } {
+    fn check(_root: str) fails { std.sys.IoError } {}
+
+    fn walk(root: str) -> Vec<FoundFile> fails { std.sys.IoError } {
+        if root == "/endless" {
+            let _ = walking.send(true)
+            while !std.tasks.scope_cancelled() { std.tasks.sleep(std.time.seconds(1)) ?? () }
+        }
+        [FoundFile { path: "a.mp3", size: 0, modified: std.time.Timestamp { ns: 0 } }]
+    }
+
+    fn read(root: str, _path: str) -> Vec<u8> fails { std.sys.IoError } { fail std.sys.io(.NotFound, root) }
+}
+
+test "removing a source stops its scan and drops its files, and keeps its stored events" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_removal"))?
+        defer pool.close()
+        let scans = std.sync.Channel.unbounded<Source>()
+        defer scans.release()
+        let walking = std.sync.Channel.unbounded<bool>()
+        defer walking.release()
+        provide { sql.pg.Pooled(pool), EndlessFiles(walking), Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_removal")?
+            let sources = Sources.Http.Client { base: "http://local/api/sources" }
+            let endless = sources.add(NewSource { name: "Endless", path: "/endless" })?.id
+            scope {
+                let worker = fork { provide { sql.pg.Pooled(pool) } { run_scans(scans) } }
+                defer worker.cancel()
+
+                let _ = sources.scan(endless)?
+                assert walking.recv_timeout(5_000_000_000) is .Ok(_)
+                let queued = sources.add(NewSource { name: "Queued", path: "/endless" })?.id
+                let _ = sources.scan(queued)?
+                sources.remove(queued)?
+                assert http.call(.Delete, "/api/sources/$endless").status == 204
+                assert sources.list()?.is_empty()
+                assert http.call(.Delete, "/api/sources/$endless").status == 404
+                assert http.call(.Post, "/api/sources/$endless/scans").status == 404
+
+                // The only worker is free for this scan once the first one stops.
+                let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
+                let _ = sources.scan(id)?
+                assert scanned(sources)?.scan_status is .Completed
+                assert walking.len() == 0
+                assert sources.files(id)?.len() == 1
+                assert sql"SELECT string_agg(type, ' ' ORDER BY position) FROM stored_events WHERE data->>'id' = $endless OR data->>'source' = $endless".scalar<str>()?
+                    == "SourceAdded ScanStarted SourceRemoved"
+
+                sources.remove(id)?
+                assert http.call(.Get, "/api/sources/$id/files").status == 404
+                assert sql"SELECT count(*) FROM files".scalar<i64>()? == 0
+                rebuild_views()?
+                assert sources.list()?.is_empty()
+            }
+        }
+    }
+}
+
 test "of many appends with the same condition at once, one succeeds" {
     provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let pool = sql.pg.Pool.open_url(store_url("test_races"))?

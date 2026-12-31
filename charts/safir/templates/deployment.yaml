@@ -32,7 +32,7 @@ spec:
       {{- with .Values.media }}
       volumes:
         {{- range . }}
-        - name: {{ .name }}
+        - name: {{ .name | quote }}
           {{- toYaml .volume | nindent 10 }}
         {{- end }}
       {{- end }}
@@ -55,7 +55,7 @@ spec:
           {{- with .Values.media }}
           volumeMounts:
             {{- range . }}
-            - name: {{ .name }}
+            - name: {{ .name | quote }}
               mountPath: /media/{{ .name }}
               readOnly: true
             {{- end }}

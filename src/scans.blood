@@ -29,8 +29,6 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.s
     }
 }
 
-/// Returns the `FileGone` events instead of appending them, because only a
-/// completed scan can report a file gone.
 priv fn record_files(source: Source) -> Vec<StoredEvent>
     needs { sql.Db, SourceFiles } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
 {
@@ -54,6 +52,7 @@ priv fn record_files(source: Source) -> Vec<StoredEvent>
         if observed.len() == OBSERVED_BATCH { append(std.mem.take(mut observed), .None)? }
     }
     append(observed, .None)?
+    // Only a completed scan can report a file gone.
     [.FileGone { id: file.id.clone(), source: source.id.clone(), path: file.path.clone() } for file in unseen.values()]
 }
 

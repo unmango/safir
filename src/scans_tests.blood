@@ -135,7 +135,6 @@ test "a later scan records only what changed" {
                     File { id: file_id(id, "same.flac")?, path: "same.flac", size: 4, modified: old.clone() },
                     File { id: file_id(id, "touched.flac")?, path: "touched.flac", size: 4, modified: new.clone() },
                 ]
-                // The scan's start and end, two changed files, one seen and one gone.
                 assert last_position()? == before + 6
 
                 let _ = sources.scan(id)?

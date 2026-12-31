@@ -14,9 +14,13 @@ priv struct Components { schemas: Map<str, std.json.Value> }
 
 @derive(std.Json)
 priv struct Operation {
+    parameters: Vec<Parameter>,
     @std.Json(rename: "requestBody", omit_empty: true) body: Option<Body>,
     responses: Map<str, Response>,
 }
+
+@derive(std.Json)
+priv struct Parameter { name: str, @std.Json(rename: "in") location: str = "path", required: bool = true, schema: std.json.Value }
 
 @derive(std.Json)
 priv struct Body { required: bool, content: Map<str, Media> }
@@ -32,22 +36,32 @@ priv struct Media { schema: std.json.Value }
 pub fn openapi_document() -> str {
     let paths: Map<str, Map<str, Operation>> = Map.new()
     for endpoint in Api.Http.contract().endpoints {
+        let parameters: Vec<Parameter> = []
         let body: Option<Body> = .None
         for param in endpoint.params {
+            if param.location is .Path {
+                parameters.push(Parameter { name: param.name.clone(), schema: std.json.Value.parse("{\"type\":\"string\"}") ?? .Null })
+            }
             if param.location is .Body { body = .Some(Body { required: param.required, content: content(param.type_name) }) }
         }
         let responses: Map<str, Response> = Map.new()
         responses.insert("${endpoint.status}", Response { description: "Success", content: .Some(content(endpoint.response_type)) })
-        if endpoint.errors.contains("UnreadablePath") {
-            responses.insert("${http.status_of(UnreadablePath {})}", Response { description: "The server can't read the path", content: .None })
+        let failures = [
+            ("UnreadablePath", http.status_of(UnreadablePath {}), "The server can't read the path"),
+            ("UnknownSource", http.status_of(UnknownSource {}), "No such source"),
+            ("ScanRunning", http.status_of(ScanRunning {}), "The source has a running scan"),
+        ]
+        for (name, status, description) in failures {
+            if endpoint.errors.contains(name) { responses.insert("$status", Response { description: description.clone(), content: .None }) }
         }
         responses.insert("default", Response { description: "Error", content: .None })
         let methods = paths.remove(endpoint.path) ?? Map.new<str, Operation>()
         let method = std.text.lower("${endpoint.method}".replace("Method.", ""))
-        methods.insert(method, Operation { body, responses })
+        methods.insert(method, Operation { parameters, body, responses })
         paths.insert(endpoint.path.clone(), methods)
     }
     let schemas: Map<str, std.json.Value> = Map.new()
+    schemas.insert("File", File.json_schema())
     schemas.insert("HealthReport", HealthReport.json_schema())
     schemas.insert("NewSource", NewSource.json_schema())
     schemas.insert("Source", Source.json_schema())

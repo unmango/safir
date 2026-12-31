@@ -1,7 +1,32 @@
 namespace safir
 
+@derive(std.Json, std.JsonSchema, Copy, Eq, Show)
+@std.Json(rename_all: "lowercase")
+pub enum ScanStatus { Never, Running, Completed, Failed }
+
+impl sql.FromVal for ScanStatus {
+    fn from_val(v: sql.Val) -> ScanStatus fails { sql.Error } {
+        match v {
+            .Text(name) => std.json.decode<ScanStatus>("\"$name\"") ?? fail sql.Error.Decode,
+            _ => fail sql.Error.Decode,
+        }
+    }
+}
+
 @derive(std.Json, std.JsonSchema, sql.Row, Eq, Show)
-pub struct Source { pub id: str, pub name: str, pub path: str }
+pub struct Source {
+    pub id: str,
+    pub name: str,
+    pub path: str,
+    pub scan_status: ScanStatus,
+    /// Why the last scan failed.
+    pub scan_failure: Option<str>,
+    /// When a scan last completed.
+    pub last_completed: Option<str>,
+}
+
+@derive(std.Json, std.JsonSchema, sql.Row, Eq, Show)
+pub struct File { pub id: str, pub path: str, pub size: u64, pub modified: str }
 
 @derive(std.Json, std.JsonSchema)
 pub struct NewSource { pub name: str, pub path: str }
@@ -11,6 +36,20 @@ pub struct UnreadablePath {}
 
 impl http.Status for UnreadablePath {
     fn status(_e: Self) -> u16 { 422 }
+}
+
+@derive(Copy, Show)
+pub struct UnknownSource {}
+
+impl http.Status for UnknownSource {
+    fn status(_e: Self) -> u16 { 404 }
+}
+
+@derive(Copy, Show)
+pub struct ScanRunning {}
+
+impl http.Status for ScanRunning {
+    fn status(_e: Self) -> u16 { 409 }
 }
 
 /// A failure the client can't act on, which `failed` has logged.
@@ -29,24 +68,62 @@ pub service Sources {
     @http.post(path: "/", status: 201)
     @http.body(source)
     fn add(source: NewSource) -> Source fails { UnreadablePath, Failed }
+
+    @http.post(path: "/{id}/scans", status: 202)
+    fn scan(id: str) -> Source fails { UnknownSource, ScanRunning, Failed }
+
+    @http.get(path: "/{id}/files")
+    fn files(id: str) -> Vec<File> fails { UnknownSource, Failed }
 }
 
-pub layer Sources.Live: Sources needs { sql.Db, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+/// Sends each source to scan to `scans`.
+pub layer Sources.Live(scans: std.sync.Channel<Source>): Sources needs { sql.Db, SourceFiles, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     fn list() -> Vec<Source> fails { Failed } {
-        sql"SELECT id, name, path FROM sources ORDER BY id".query_as<Source>() catch { e => fail failed("$e") }
+        sql"SELECT id, name, path, scan_status, scan_failure, last_completed FROM sources ORDER BY id".query_as<Source>() catch { e => fail failed("$e") }
     }
 
     fn add(source: NewSource) -> Source fails { UnreadablePath, Failed } {
-        // A relative path would change meaning with the server's working directory.
-        if !source.path.starts_with("/") { fail UnreadablePath {} }
-        let _ = std.sys.Fs.list(source.path) catch { std.sys.IoError { .. } => fail UnreadablePath {} }
+        SourceFiles.check(source.path) catch { std.sys.IoError { .. } => fail UnreadablePath {} }
         let id = std.Uuid.v7().text() catch { e => fail failed("$e") }
         append([.SourceAdded { id: id.clone(), name: source.name.clone(), path: source.path.clone() }], .None) catch {
             Conflict { .. } => fail failed("conflict without a condition"),
             e => fail failed("$e"),
         }
-        Source { id, name: source.name.clone(), path: source.path.clone() }
+        Source {
+            id,
+            name: source.name.clone(),
+            path: source.path.clone(),
+            scan_status: .Never,
+            scan_failure: .None,
+            last_completed: .None,
+        }
     }
+
+    fn scan(id: str) -> Source fails { UnknownSource, ScanRunning, Failed } {
+        let position = last_position() catch { e => fail failed("$e") }
+        let source = find_source(id)?
+        if source.scan_status is .Running { fail ScanRunning {} }
+        append([.ScanStarted { source: id.clone(), at: now() }], .Some(KeyQuery { keys: ["source:$id"], position })) catch {
+            Conflict { .. } => fail ScanRunning {},
+            e => fail failed("$e"),
+        }
+        let started = Source { scan_status: .Running, scan_failure: .None, ..source }
+        // A closed channel means Safir is stopping, and the next start fails the scan.
+        let _ = scans.send(started.clone())
+        started
+    }
+
+    fn files(id: str) -> Vec<File> fails { UnknownSource, Failed } {
+        let _ = find_source(id)?
+        sql"SELECT id, path, size, modified FROM files WHERE source = $id ORDER BY path".query_as<File>() catch { e => fail failed("$e") }
+    }
+}
+
+priv fn find_source(id: str) -> Source needs { sql.Db, std.sys.Stdio } fails { UnknownSource, Failed } {
+    let source = sql"SELECT id, name, path, scan_status, scan_failure, last_completed FROM sources WHERE id = $id".query_opt<Source>() catch {
+        e => fail failed("$e")
+    }
+    source ?? fail UnknownSource {}
 }
 
 priv fn failed(cause: str) -> Failed needs { std.sys.Stdio } {

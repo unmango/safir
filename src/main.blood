@@ -1,6 +1,9 @@
 namespace safir
 
-pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict, sql.Error, std.json.Bad } {
+// How many sources can scan at once. Each worker holds a database connection.
+priv const SCAN_WORKERS: u64 = 4
+
+pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict, sql.Error, std.json.Bad, Conflict } {
     provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         // The web build generates its client from this document.
         if std.sys.Env.arg(0) == .Some("openapi") {
@@ -13,15 +16,23 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict, sql.Error, std.
         }
         let pool = sql.pg.Pool.open_url(url)?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Health.Live, Sources.Live, Api.Live, Api.Http.App, WebUi("web/dist") } {
+        let scans = std.sync.Channel.unbounded<Source>()
+        defer scans.release()
+        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, WebUi("web/dist") } {
             migrate()?
             rebuild_views()?
+            fail_interrupted_scans()?
             let listener = http.listen_on(http.ANY_ADDR, 8080)?
             defer { std.sys.Net.close(move listener) ?? () }
             let signals = std.sys.Signals.open([.Int, .Term])?
             defer signals.close() ?? ()
             std.sys.Stdio.eprintln("safir: http://localhost:8080")
-            http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+            scope {
+                let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+                defer Vec.drain_with(move workers) { move worker => worker.cancel() }
+                for _ in 0..SCAN_WORKERS { workers.push_linear(fork { provide { sql.pg.Pooled(pool) } { run_scans(scans) } }) }
+                http.serve_on_signals(listener, signals, http.ServeOptions {}, { _ => .Continue })?
+            }
         }
         0
     }

@@ -1,0 +1,174 @@
+namespace safir
+
+priv struct MemoryFile { path: str, bytes: Vec<u8>, modified: std.time.Timestamp }
+
+/// An in-memory source at `/memory`. `None` is an unmounted disk.
+priv layer MemoryFiles(disk: std.sync.Shared<std.sync.Mutex<Option<Vec<MemoryFile>>>>): SourceFiles {
+    fn check(root: str) fails { std.sys.IoError } { if root != "/memory" { fail std.sys.io(.NotFound, root) } }
+
+    fn walk(root: str) -> Vec<FoundFile> fails { std.sys.IoError } {
+        if root != "/memory" { fail std.sys.io(.NotFound, root) }
+        let found: Option<Vec<FoundFile>> = disk.with_mutex { files =>
+            match files {
+                .Some(files) => .Some([FoundFile { path: file.path.clone(), size: file.bytes.len(), modified: file.modified } for file in files])
+                .None => .None
+            }
+        }
+        found ?? fail std.sys.io(.NotFound, root)
+    }
+
+    fn read(root: str, path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let bytes: Option<Vec<u8>> = disk.with_mutex { files =>
+            match files {
+                .Some(files) => match files.find_index({ file => file.path == path }) {
+                    .Some(i) => .Some(files[i].bytes.clone())
+                    .None => .None
+                }
+                .None => .None
+            }
+        }
+        bytes ?? fail std.sys.io(.NotFound, "$root/$path")
+    }
+}
+
+priv fn music(path: str, text: str) -> MemoryFile {
+    MemoryFile { path: path.clone(), bytes: std.bytes.of_str(text), modified: std.time.Timestamp { ns: 1_500_000_000 } }
+}
+
+@derive(Copy, Show)
+priv struct StillRunning {}
+
+/// Waits for the scan of the only source to end.
+priv fn scanned(sources: Sources.Http.Client) -> Source needs { http.Call, std.sys.Clock } fails { http.ClientError, StillRunning } {
+    for _ in 0..500 {
+        let source = sources.list()?[0].clone()
+        if !(source.scan_status is .Running) { return source }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    fail StillRunning {}
+}
+
+test "a scan records every file in the source" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_scans"))?
+        defer pool.close()
+        let scans = std.sync.Channel.unbounded<Source>()
+        defer scans.release()
+        let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([music("b.flac", "four"), music("a/a.mp3", "")]))
+        defer disk.release_mutex()
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_scans")?
+            let sources = Sources.Http.Client { base: "http://local/api/sources" }
+            let added = sources.add(NewSource { name: "Memory", path: "/memory" })?
+            assert added.scan_status is .Never
+            scope {
+                let worker = fork { provide { sql.pg.Pooled(pool) } { run_scans(scans) } }
+                defer worker.cancel()
+
+                assert sources.scan(added.id)?.scan_status is .Running
+                let completed = scanned(sources)?
+                assert completed.scan_status is .Completed && completed.last_completed.is_some()
+                let files = sources.files(added.id)?
+                assert [(file.path.clone(), file.size, file.modified.clone()) for file in files] == [
+                    ("a/a.mp3", 0, "1970-01-01T00:00:01.5Z"),
+                    ("b.flac", 4, "1970-01-01T00:00:01.5Z"),
+                ]
+
+                disk.with_mutex { mut files => files = .None }
+                let _ = sources.scan(added.id)?
+                let failed = scanned(sources)?
+                assert failed.scan_status is .Failed && failed.scan_failure == .Some("/memory: No such file or directory")
+                assert failed.last_completed == completed.last_completed
+                assert sources.files(added.id)? == files
+
+                disk.with_mutex { mut disk_files => disk_files = .Some([music("b.flac", "four"), music("c.wav", "c")]) }
+                let _ = sources.scan(added.id)?
+                let again = scanned(sources)?
+                assert again.scan_status is .Completed && again.scan_failure is .None
+                assert sources.files(added.id)?.len() == 3
+            }
+        }
+    }
+}
+
+test "a source runs one scan at a time, and a restart fails the one it interrupts" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_one_scan"))?
+        defer pool.close()
+        // Nothing takes a scan from here, so the first one keeps running.
+        let scans = std.sync.Channel.unbounded<Source>()
+        defer scans.release()
+        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_one_scan")?
+            let sources = Sources.Http.Client { base: "http://local/api/sources" }
+            let id = sources.add(NewSource { name: "Music", path: "/tmp" })?.id
+            assert http.call(.Post, "/api/sources/$id/scans").status == 202
+            assert http.call(.Post, "/api/sources/$id/scans").status == 409
+            assert http.call(.Post, "/api/sources/missing/scans").status == 404
+            assert http.call(.Get, "/api/sources/missing/files").status == 404
+            assert scans.len() == 1
+
+            fail_interrupted_scans()?
+            let interrupted = sources.list()?[0].clone()
+            assert interrupted.scan_status is .Failed && interrupted.scan_failure == .Some("Safir stopped during the scan")
+            assert http.call(.Post, "/api/sources/$id/scans").status == 202
+        }
+    }
+}
+
+test "of many appends with the same condition at once, one succeeds" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_races"))?
+        defer pool.close()
+        provide { sql.pg.Pooled(pool) } { create_store("test_races")? }
+        for round in 0..10 {
+            let id = "$round"
+            let start = std.sync.Barrier.new(8)
+            let conflicted = scope {
+                let racers = Vec.new_linear<std.tasks.Task<Result<bool, sql.Error>, std.tasks.NoError>>()
+                for _ in 0..8 {
+                    racers.push_linear(fork {
+                        provide { sql.pg.Pooled(pool) } {
+                            let _ = start.wait()
+                            try conflicts(added(id), KeyQuery { keys: ["source:$id"], position: 0 })
+                        }
+                    })
+                }
+                let outcomes: Vec<Result<bool, sql.Error>> = []
+                Vec.drain_with(move racers) { move racer => outcomes.push(racer.join_ok()) }
+                [outcome? for outcome in move outcomes]
+            }
+            assert conflicted.filter({ c => !c }).len() == 1
+        }
+    }
+}
+
+test "the directory adapter walks a directory and reads its files" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.new()?
+        defer root.close() ?? ()
+        std.sys.Fs.make_dir_all(root.join("a/b"))?
+        std.sys.write_text(root.join("a/b/song.flac"), "fLaC")?
+        std.sys.write_text(root.join(".hidden"), "")?
+        std.sys.Fs.symlink(root.join("a/b/song.flac"), root.join("link.flac"))?
+        std.sys.Fs.symlink(root.path(), root.join("a/loop"))?
+        std.sys.Fs.symlink("/no/such/file", root.join("broken"))?
+        provide { DirectoryFiles } {
+            let found = SourceFiles.walk(root.path())?
+            found.sort_by({ (a: FoundFile, b: FoundFile) -> std.Ordering => a.path.cmp(b.path) })
+            let modified = std.sys.Fs.stat(root.join("a/b/song.flac"))?.modified
+            assert [(file.path.clone(), file.size) for file in found] == [(".hidden", 0), ("a/b/song.flac", 4), ("link.flac", 4)]
+            assert found[1].modified == modified
+            assert SourceFiles.read(root.path(), "a/b/song.flac")? == std.bytes.of_str("fLaC")
+            assert (try SourceFiles.walk("/no/such/directory")) is .Err(_)
+
+            std.sys.Fs.write_os(std.path.OsPath.from_str(root.join("a")).join(b"caf\xe9.mp3"), [])?
+            assert (try SourceFiles.walk(root.path())) is .Err(_)
+        }
+    }
+}
+
+test "a file's id is a version 5 UUID" {
+    // Python: uuid.uuid5(uuid.UUID(source), path)
+    assert file_id("019b7304-6c00-7000-8000-000000000001", "Artist/Album/01 Överture.flac")? == "b77c2e2f-c024-54a0-94d9-5026224feaf4"
+}

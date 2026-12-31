@@ -8,20 +8,20 @@ pub fn run_scans(requests: std.sync.Channel<Source>) needs { sql.Db, SourceFiles
 }
 
 priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
-    let ended: Vec<StoredEvent> = []
-    let failure: Option<str> = try { ended = record_files(source)?; .None } catch {
+    let last_events: Vec<StoredEvent> = []
+    let failure: Option<str> = try { last_events = record_files(source)?; .None } catch {
         std.sys.IoError { path, kind } => .Some("$path: $kind"),
         std.Malformed { .. } => .Some("the source's id is not a UUID"),
         Conflict { .. } => .Some("conflict without a condition"),
         e => .Some("$e"),
     }
-    ended.push(match failure {
+    last_events.push(match failure {
         .Some(reason) => .ScanFailed { source: source.id.clone(), at: now(), reason: reason.clone() },
         .None => .ScanCompleted { source: source.id.clone(), at: now() },
     })
     // Without its last event a scan would count as running, so keep trying.
     while !std.tasks.scope_cancelled() {
-        try { append(ended.clone(), .None)?; return } catch {
+        try { append(last_events, .None)?; return } catch {
             Conflict { .. } => return,
             e => std.sys.Stdio.eprintln("safir: can't record the end of a scan: $e"),
         }
@@ -29,19 +29,22 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.s
     }
 }
 
-/// Records the new and changed files, and returns a `FileGone` for each file the
-/// walk didn't find, to append only as the scan completes.
+/// Returns the `FileGone` events instead of appending them, because only a
+/// completed scan can report a file gone.
 priv fn record_files(source: Source) -> Vec<StoredEvent>
     needs { sql.Db, SourceFiles } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
 {
-    let missing: Map<str, File> = Map.new()
+    let unseen: Map<str, File> = Map.new()
     for file in sql"SELECT id, path, size, modified FROM files WHERE source = ${source.id}".query_as<File>()? {
-        missing.insert(file.path.clone(), file.clone())
+        unseen.insert(file.path.clone(), file.clone())
     }
     let observed: Vec<StoredEvent> = []
-    for file in SourceFiles.walk(source.path)? {
+    let found = SourceFiles.walk(source.path)?
+    // An unmounted disk leaves an empty directory behind.
+    if found.is_empty() && !unseen.is_empty() { fail std.sys.io(.NotFound, "${source.path} (empty, but it had files before)") }
+    for file in found {
         let (path, size, modified) = (file.path.clone(), file.size, std.time.format_rfc3339(file.modified))
-        observed.push(match missing.remove(path) {
+        observed.push(match unseen.remove(path) {
             .Some(known) => {
                 if known.size == size && known.modified == modified { continue }
                 .FileChanged { id: known.id.clone(), source: source.id.clone(), path, size, modified }
@@ -51,7 +54,7 @@ priv fn record_files(source: Source) -> Vec<StoredEvent>
         if observed.len() == OBSERVED_BATCH { append(std.mem.take(mut observed), .None)? }
     }
     append(observed, .None)?
-    [.FileGone { id: file.id.clone(), source: source.id.clone(), path: file.path.clone() } for file in missing.values()]
+    [.FileGone { id: file.id.clone(), source: source.id.clone(), path: file.path.clone() } for file in unseen.values()]
 }
 
 /// Records every scan that was running when Safir last stopped as failed.

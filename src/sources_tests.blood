@@ -85,8 +85,8 @@ test "stored events stay readable, and current code stores them the same way" {
                     id: id.clone(),
                     name: "Music",
                     path: "/srv/music",
-                    scan_status: .Completed,
-                    scan_failure: .None,
+                    scan_status: .Failed,
+                    scan_failure: .Some("/srv/music/: Permission denied"),
                     last_completed: .Some("2026-12-31T11:00:01Z"),
                 },
             ]

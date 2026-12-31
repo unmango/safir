@@ -81,6 +81,11 @@ test "a scan records every file in the source" {
                 assert failed.last_completed == completed.last_completed
                 assert sources.files(added.id)? == files
 
+                disk.with_mutex { mut disk_files => disk_files = .Some([]) }
+                let _ = sources.scan(added.id)?
+                assert scanned(sources)?.scan_failure == .Some("/memory (empty, but it had files before): No such file or directory")
+                assert sources.files(added.id)? == files
+
                 disk.with_mutex { mut disk_files => disk_files = .Some([music("a/a.mp3", ""), music("b.flac", "four")]) }
                 let _ = sources.scan(added.id)?
                 let again = scanned(sources)?

@@ -11,6 +11,7 @@ make build    # Build the server into bin/safir and the web UI into web/dist
 make run      # Build, start Postgres and serve http://localhost:8080
 make test     # Start Postgres and run the tests against it
 make check    # Type-check and lint the server
+make test-chart  # Install the image and the chart on a throwaway kind cluster (needs Docker)
 make db-stop  # Stop Postgres
 ```
 
@@ -21,6 +22,9 @@ make db-stop  # Stop Postgres
 The Blood version is pinned in `package.blood` and `flake.nix`.
 To upgrade, change both, with the archive hashes from the release's `SHA256SUMS.txt`, then run `blood pkg update`.
 `blood guide` documents the language, and `blood show NAME` prints a symbol's source.
+
+release-please opens a release pull request from the Conventional Commits on `main`.
+Merging it tags `v<version>` and publishes the image and the chart to ghcr.io.
 
 ## Agent skills
 

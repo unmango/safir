@@ -33,3 +33,13 @@ jobs:
 
       - name: Test
         run: nix develop -c make test
+
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # The runner has Docker, kind, kubectl and Helm.
+      - name: Install the chart on a throwaway cluster
+        run: make test-chart

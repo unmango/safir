@@ -58,6 +58,9 @@
               pkgs.curl
               pkgs.git
               pkgs.gnumake
+              pkgs.kind
+              pkgs.kubectl
+              pkgs.kubernetes-helm
               pkgs.nodejs_24
               pkgs.postgresql_18
               pkgs.yarn

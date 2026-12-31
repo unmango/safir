@@ -1,0 +1,5 @@
+.git
+.make
+bin
+web/dist
+**/node_modules

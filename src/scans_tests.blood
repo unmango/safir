@@ -1,6 +1,6 @@
 namespace safir
 
-priv struct MemoryFile { path: str, bytes: Vec<u8>, modified: std.time.Timestamp }
+priv struct MemoryFile { path: str, bytes: Vec<u8>, modified: std.time.Timestamp, read_failure: Option<std.sys.IoKind> }
 
 /// `None` is an unmounted disk.
 priv layer MemoryFiles(disk: std.sync.Shared<std.sync.Mutex<Option<Vec<MemoryFile>>>>): SourceFiles {
@@ -18,21 +18,23 @@ priv layer MemoryFiles(disk: std.sync.Shared<std.sync.Mutex<Option<Vec<MemoryFil
     }
 
     fn read(root: str, path: str) -> Vec<u8> fails { std.sys.IoError } {
-        let bytes: Option<Vec<u8>> = disk.with_mutex { files =>
+        let read: Result<Vec<u8>, std.sys.IoKind> = disk.with_mutex { files =>
             match files {
                 .Some(files) => match files.find_index({ file => file.path == path }) {
-                    .Some(i) => .Some(files[i].bytes.clone())
-                    .None => .None
+                    .Some(i) => match files[i].read_failure { .Some(kind) => .Err(kind), .None => .Ok(files[i].bytes.clone()) }
+                    .None => .Err(.NotFound)
                 }
-                .None => .None
+                .None => .Err(.NotFound)
             }
         }
-        bytes ?? fail std.sys.io(.NotFound, "$root/$path")
+        match read { .Ok(bytes) => bytes, .Err(kind) => fail std.sys.io(kind, "$root/$path") }
     }
 }
 
-priv fn music(path: str, text: str) -> MemoryFile {
-    MemoryFile { path: path.clone(), bytes: std.bytes.of_str(text), modified: std.time.Timestamp { ns: 1_500_000_000 } }
+priv fn music(path: str, text: str) -> MemoryFile { memory_file(path, std.bytes.of_str(text), .None) }
+
+priv fn memory_file(path: str, bytes: Vec<u8>, read_failure: Option<std.sys.IoKind>) -> MemoryFile {
+    MemoryFile { path: path.clone(), bytes: bytes.clone(), modified: std.time.Timestamp { ns: 1_500_000_000 }, read_failure }
 }
 
 @derive(Copy, Show)
@@ -55,7 +57,7 @@ test "a scan records every file in the source" {
         defer scans.release()
         let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([music("b.flac", "four"), music("a/a.mp3", "")]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_scans")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let added = sources.add(NewSource { name: "Memory", path: "/memory" })?
@@ -105,7 +107,7 @@ test "a later scan records only what changed" {
             music("grown.flac", "four"), music("moved.flac", "four"), music("same.flac", "four"), music("touched.flac", "four"),
         ]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_rescans")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
@@ -129,10 +131,10 @@ test "a later scan records only what changed" {
                 let files = sources.files(id)?
                 let (old, new) = ("1970-01-01T00:00:01.5Z", "1970-01-01T00:00:02.5Z")
                 assert files == [
-                    File { id: file_id(id, "a/moved.flac")?, path: "a/moved.flac", size: 4, modified: old.clone() },
-                    File { id: file_id(id, "grown.flac")?, path: "grown.flac", size: 5, modified: old.clone() },
-                    File { id: file_id(id, "same.flac")?, path: "same.flac", size: 4, modified: old.clone() },
-                    File { id: file_id(id, "touched.flac")?, path: "touched.flac", size: 4, modified: new.clone() },
+                    File { id: file_id(id, "a/moved.flac")?, path: "a/moved.flac", size: 4, modified: old.clone(), tags: .None },
+                    File { id: file_id(id, "grown.flac")?, path: "grown.flac", size: 5, modified: old.clone(), tags: .None },
+                    File { id: file_id(id, "same.flac")?, path: "same.flac", size: 4, modified: old.clone(), tags: .None },
+                    File { id: file_id(id, "touched.flac")?, path: "touched.flac", size: 4, modified: new.clone(), tags: .None },
                 ]
                 assert last_position()? == before + 6
 
@@ -140,6 +142,68 @@ test "a later scan records only what changed" {
                 assert scanned(sources)?.scan_status is .Completed
                 assert sources.files(id)? == files
                 assert last_position()? == before + 8
+            }
+        }
+    }
+}
+
+test "a scan records the tags of FLAC files, and every other file without tags" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_tags"))?
+        defer pool.close()
+        let scans = std.sync.Channel.unbounded<Source>()
+        defer scans.release()
+        let flac = std.sys.Fs.read("src/tagged.flac")?
+        let with_nul = flac.clone()
+        with_nul[std.bytes.find(flac, 0, flac.len(), b"Human")] = 0
+        let long = "TITLE=${"a".repeat(5000)}"
+        let long_title: Vec<u8> = std.bytes.of_str("fLaC")
+        long_title.push_u32_be(0x8400_0000 | (long.len() + 12).to_u32())
+        for field in [0u32, 1, long.len().to_u32()] { long_title.push_u32_le(field) }
+        long_title.push_bytes(std.bytes.of_str(long))
+        let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([
+            memory_file("denied.flac", flac, .Some(.Denied)),
+            memory_file("gone.flac", flac, .Some(.NotFound)),
+            memory_file("long.flac", long_title, .None),
+            memory_file("nul.flac", with_nul, .None),
+            memory_file("other.flac", std.bytes.of_str("ID3"), .None),
+            memory_file("song.wav", flac, .None),
+            memory_file("tagged.FLAC", flac, .None),
+            memory_file("truncated.flac", flac[..100].to_vec(), .None),
+        ]))
+        defer disk.release_mutex()
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_tags")?
+            let sources = Sources.Http.Client { base: "http://local/api/sources" }
+            let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
+            scope {
+                let worker = fork { provide { sql.pg.Pooled(pool) } { run_scans(scans) } }
+                defer worker.cancel()
+                let _ = sources.scan(id)?
+                assert scanned(sources)?.scan_status is .Completed
+                let tags = Tags {
+                    artist: .Some("Björk"),
+                    album_artist: .Some("Björk & Guests"),
+                    album: .Some("Début"),
+                    title: .Some("Human Behaviour"),
+                    track_number: .Some("1/11"),
+                    disc_number: .Some("1"),
+                    year: .Some("1993"),
+                }
+                assert [(file.path.clone(), file.tags.clone()) for file in sources.files(id)?] == [
+                    ("denied.flac", .None),
+                    ("long.flac", .None),
+                    ("nul.flac", .Some(Tags { title: .None, ..tags.clone() })),
+                    ("other.flac", .None),
+                    ("song.wav", .None),
+                    ("tagged.FLAC", .Some(tags.clone())),
+                    ("truncated.flac", .None),
+                ]
+
+                disk.with_mutex { mut files => files = .Some([memory_file("other.flac", flac, .None)]) }
+                let _ = sources.scan(id)?
+                assert scanned(sources)?.scan_status is .Completed
+                assert [(file.path.clone(), file.tags.clone()) for file in sources.files(id)?] == [("other.flac", .Some(tags))]
             }
         }
     }
@@ -184,6 +248,49 @@ priv layer EndlessFiles(walking: std.sync.Channel<bool>): SourceFiles needs { st
     fn read(root: str, _path: str) -> Vec<u8> fails { std.sys.IoError } { fail std.sys.io(.NotFound, root) }
 }
 
+priv layer SlowFiles(reading: std.sync.Channel<bool>, resume: std.sync.Channel<bool>): SourceFiles {
+    fn check(_root: str) fails { std.sys.IoError } {}
+
+    fn walk(_root: str) -> Vec<FoundFile> fails { std.sys.IoError } {
+        [FoundFile { path: "$i.flac", size: 0, modified: std.time.Timestamp { ns: 0 } } for i in 0..3]
+    }
+
+    fn read(_root: str, _path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let _ = reading.send(true)
+        let _ = resume.recv_timeout(5_000_000_000)
+        []
+    }
+}
+
+test "removing a source stops its scan from reading more files" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_removal_reading"))?
+        defer pool.close()
+        let scans = std.sync.Channel.unbounded<Source>()
+        defer scans.release()
+        let reading = std.sync.Channel.unbounded<bool>()
+        defer reading.release()
+        let resume = std.sync.Channel.unbounded<bool>()
+        defer resume.release()
+        provide { sql.pg.Pooled(pool), SlowFiles(reading, resume), FlacTags, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_removal_reading")?
+            let sources = Sources.Http.Client { base: "http://local/api/sources" }
+            let id = sources.add(NewSource { name: "Slow", path: "/slow" })?.id
+            let _ = sources.scan(id)?
+            scope {
+                let worker = fork { provide { sql.pg.Pooled(pool) } { run_scans(scans) } }
+                assert reading.recv_timeout(5_000_000_000) is .Ok(_)
+                let removed = try sources.remove(id)
+                for _ in 0..3 { let _ = resume.send(true) }
+                scans.close()
+                worker.join_ok()
+                assert removed is .Ok(_)
+            }
+            assert reading.len() == 0
+        }
+    }
+}
+
 test "removing a source stops its scan and drops its files, and keeps its stored events" {
     provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let pool = sql.pg.Pool.open_url(store_url("test_removal"))?
@@ -192,7 +299,7 @@ test "removing a source stops its scan and drops its files, and keeps its stored
         defer scans.release()
         let walking = std.sync.Channel.unbounded<bool>()
         defer walking.release()
-        provide { sql.pg.Pooled(pool), EndlessFiles(walking), Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), EndlessFiles(walking), FlacTags, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_removal")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let endless = sources.add(NewSource { name: "Endless", path: "/endless" })?.id

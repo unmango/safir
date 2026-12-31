@@ -20,6 +20,7 @@ pub fn rebuild_views() needs { sql.Db } fails { sql.Error, std.json.Bad } {
             path text NOT NULL,
             size bigint NOT NULL,
             modified text NOT NULL,
+            tags jsonb,
             UNIQUE (source, path)
         )")?
         let position: i64 = 0
@@ -57,15 +58,19 @@ priv fn update_views(tx: sql.Tx, event: StoredEvent) needs { sql.Db } fails { sq
         .ScanFailed { source, reason, .. } => {
             let _ = tx.exec(sql"UPDATE sources SET scan_status = 'failed', scan_failure = $reason WHERE id = $source")?
         }
-        .FileSeen { id, source, path, size, modified } => {
-            let _ = tx.exec(sql"INSERT INTO files (id, source, path, size, modified)
-                VALUES ($id, $source, $path, $size, $modified)")?
+        .FileSeen { id, source, path, size, modified, tags } => {
+            let _ = tx.exec(sql"INSERT INTO files (id, source, path, size, modified, tags)
+                VALUES ($id, $source, $path, $size, $modified, ${tags_json(tags)}::jsonb)")?
         }
-        .FileChanged { id, size, modified, .. } => {
-            let _ = tx.exec(sql"UPDATE files SET size = $size, modified = $modified WHERE id = $id")?
+        .FileChanged { id, size, modified, tags, .. } => {
+            let _ = tx.exec(sql"UPDATE files SET size = $size, modified = $modified, tags = ${tags_json(tags)}::jsonb WHERE id = $id")?
         }
         .FileGone { id, .. } => {
             let _ = tx.exec(sql"DELETE FROM files WHERE id = $id")?
         }
     }
+}
+
+priv fn tags_json(tags: Option<Tags>) -> Option<str> {
+    match tags { .Some(some) => .Some(std.json.encode(some)), .None => .None }
 }

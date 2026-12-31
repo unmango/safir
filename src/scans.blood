@@ -2,11 +2,11 @@ namespace safir
 
 priv const OBSERVED_BATCH: u64 = 500
 
-pub fn run_scans(requests: std.sync.Channel<Source>) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
+pub fn run_scans(requests: std.sync.Channel<Source>) needs { sql.Db, SourceFiles, TagReader, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
     while (try requests.recv()) is .Ok(source) { scan(source) }
 }
 
-priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
+priv fn scan(source: Source) needs { sql.Db, SourceFiles, TagReader, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
     let last_events: Vec<StoredEvent> = []
     let failure: Option<str> = try { last_events = record_files(source)?; .None } catch {
         std.sys.IoError { path, kind } => .Some("$path: $kind"),
@@ -29,10 +29,10 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.s
 }
 
 priv fn record_files(source: Source) -> Vec<StoredEvent>
-    needs { sql.Db, SourceFiles, std.tasks.Tasks } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
+    needs { sql.Db, SourceFiles, TagReader, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
 {
     let unseen: Map<str, File> = Map.new()
-    for file in sql"SELECT id, path, size, modified FROM files WHERE source = ${source.id}".query_as<File>()? {
+    for file in sql"SELECT id, path, size, modified, tags::text FROM files WHERE source = ${source.id}".query_as<File>()? {
         unseen.insert(file.path.clone(), file.clone())
     }
     let observed: Vec<StoredEvent> = []
@@ -40,13 +40,25 @@ priv fn record_files(source: Source) -> Vec<StoredEvent>
     // An unmounted disk leaves an empty directory behind.
     if found.is_empty() && !unseen.is_empty() { fail std.sys.io(.NotFound, "${source.path} (empty, but it had files before)") }
     for file in found {
+        if std.tasks.scope_cancelled() { fail std.sys.io(.Other { code: std.os.ECANCELED }, source.path) }
         let (path, size, modified) = (file.path.clone(), file.size, std.time.format_rfc3339(file.modified))
-        observed.push(match unseen.remove(path) {
-            .Some(known) => {
-                if known.size == size && known.modified == modified { continue }
-                .FileChanged { id: known.id.clone(), source: source.id.clone(), path, size, modified }
+        let known = unseen.remove(path)
+        if known is .Some(file) && file.size == size && file.modified == modified { continue }
+        let bytes: Vec<u8> = if TagReader.reads(path) {
+            fail_if_removed(source.id)?
+            SourceFiles.read(source.path, path) catch {
+                // Deleted since the walk.
+                std.sys.IoError { kind: .NotFound, .. } => continue,
+                e => {
+                    std.sys.Stdio.eprintln("safir: can't read tags: $e")
+                    []
+                }
             }
-            .None => .FileSeen { id: file_id(source.id, path)?, source: source.id.clone(), path, size, modified }
+        } else { [] }
+        let tags = TagReader.tags(bytes)
+        observed.push(match known {
+            .Some(file) => .FileChanged { id: file.id.clone(), source: source.id.clone(), path, size, modified, tags }
+            .None => .FileSeen { id: file_id(source.id, path)?, source: source.id.clone(), path, size, modified, tags }
         })
         if observed.len() == OBSERVED_BATCH { append(std.mem.take(mut observed), .Some(removal_of(source.id)))? }
     }

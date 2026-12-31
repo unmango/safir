@@ -8,8 +8,8 @@ pub enum StoredEvent {
     ScanStarted { source: str, at: str },
     ScanCompleted { source: str, at: str },
     ScanFailed { source: str, at: str, reason: str },
-    FileSeen { id: str, source: str, path: str, size: u64, modified: str },
-    FileChanged { id: str, source: str, path: str, size: u64, modified: str },
+    FileSeen { id: str, source: str, path: str, size: u64, modified: str, @std.Json(omit_empty: true) tags: Option<Tags> },
+    FileChanged { id: str, source: str, path: str, size: u64, modified: str, @std.Json(omit_empty: true) tags: Option<Tags> },
     FileGone { id: str, source: str, path: str },
 }
 

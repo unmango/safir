@@ -5,6 +5,8 @@ trap 'kind delete cluster --name safir-test' EXIT
 kind create cluster --name safir-test
 kind load docker-image safir:test --name safir-test
 
+# Kubernetes creates this shortly after the cluster is up, and pods need it.
+kubectl wait --for=create serviceaccount/default --timeout=1m
 kubectl run postgres --image=postgres:18-alpine --env=POSTGRES_PASSWORD=safir --port=5432 --expose
 helm install safir charts/safir --wait --timeout 3m \
   --set image.repository=safir,image.tag=test \

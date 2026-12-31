@@ -1,14 +1,21 @@
 namespace safir
 
-pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict, sql.Error } {
+pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict, sql.Error, std.json.Bad } {
     provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        // The web build generates its client from this document.
+        if std.sys.Env.arg(0) == .Some("openapi") {
+            std.sys.Stdio.write_out(openapi_document())?
+            return 0
+        }
         let .Some(url) = std.sys.Env.var("DATABASE_URL") else {
             std.sys.Stdio.eprintln("safir: set DATABASE_URL to a postgres:// connection string")
             return 1
         }
         let pool = sql.pg.Pool.open_url(url)?
         defer pool.close()
-        provide { sql.pg.Pooled(pool), Health.Live, Health.Http.App, WebUi("web/dist") } {
+        provide { sql.pg.Pooled(pool), Health.Live, Sources.Live, Api.Live, Api.Http.App, WebUi("web/dist") } {
+            migrate()?
+            rebuild_views()?
             let listener = http.listen_on(http.ANY_ADDR, 8080)?
             defer { std.sys.Net.close(move listener) ?? () }
             let signals = std.sys.Signals.open([.Int, .Term])?

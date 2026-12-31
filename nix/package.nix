@@ -9,30 +9,13 @@
   llvm,
   makeBinaryWrapper,
   nodejs_24,
+  runCommand,
   stdenv,
   stdenvNoCC,
   yarnBuildHook,
   yarnConfigHook,
 }:
 let
-  web = stdenv.mkDerivation (finalAttrs: {
-    name = "safir-web";
-    src = lib.fileset.toSource {
-      root = ../web;
-      fileset = lib.fileset.gitTracked ../web;
-    };
-    offlineCache = fetchYarnDeps {
-      yarnLock = ../web/yarn.lock;
-      hash = "sha256-SGp2+nIpqi3XWI+9zZLCO4j94ldLA73EgtLA/rhIdMQ=";
-    };
-    nativeBuildInputs = [
-      nodejs_24
-      yarnBuildHook
-      yarnConfigHook
-    ];
-    installPhase = "cp -r dist $out";
-  });
-
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -90,32 +73,58 @@ let
     outputHashMode = "recursive";
     outputHash = "sha256-EptPjWvqkid2DO0s85IQ7pyDEku+ZZ5qyoyvuZe/Rwo=";
   };
-in
-stdenvNoCC.mkDerivation {
-  name = "safir";
-  inherit src;
-  nativeBuildInputs = [
-    blood
-    bloodClang
-    git
-    makeBinaryWrapper
-  ];
-  env = {
-    BLOOD_LIBLLVM = "${llvm.lib}/lib/libLLVM.so";
-    # Blood targets AVX2 by default, which older cluster nodes lack.
-    BLOOD_CPU = "generic";
+
+  server = stdenvNoCC.mkDerivation {
+    name = "safir-server";
+    inherit src;
+    nativeBuildInputs = [
+      blood
+      bloodClang
+      git
+    ];
+    env = {
+      BLOOD_LIBLLVM = "${llvm.lib}/lib/libLLVM.so";
+      # Blood targets AVX2 by default, which older cluster nodes lack.
+      BLOOD_CPU = "generic";
+    };
+    buildPhase = ''
+      ${addAwslc}
+      cp -r --no-preserve=mode ${bloodDeps}/. $BLOOD_PKG_CACHE
+      blood build --offline -o safir
+    '';
+    installPhase = "install -D safir $out";
   };
-  buildPhase = ''
-    ${addAwslc}
-    cp -r --no-preserve=mode ${bloodDeps}/. $BLOOD_PKG_CACHE
-    blood build --offline -o safir
-  '';
-  # The server serves web/dist from its working directory.
-  installPhase = ''
-    install -D safir $out/libexec/safir
+
+  web = stdenv.mkDerivation (finalAttrs: {
+    name = "safir-web";
+    src = lib.fileset.toSource {
+      root = ../web;
+      fileset = lib.fileset.gitTracked ../web;
+    };
+    offlineCache = fetchYarnDeps {
+      yarnLock = ../web/yarn.lock;
+      hash = "sha256-y/wHUnZgvVRHlOsWXfdK80HkIl3AzX9nEsrDbkhN0+4=";
+    };
+    nativeBuildInputs = [
+      nodejs_24
+      yarnBuildHook
+      yarnConfigHook
+    ];
+    preBuild = ''
+      ${server} openapi > openapi.json
+      yarn --offline openapi-ts -i openapi.json -o src/api
+    '';
+    installPhase = "cp -r dist $out";
+  });
+in
+# The server serves web/dist from its working directory.
+runCommand "safir"
+  {
+    nativeBuildInputs = [ makeBinaryWrapper ];
+    meta.mainProgram = "safir";
+  }
+  ''
     mkdir -p $out/share/safir/web
     cp -r ${web} $out/share/safir/web/dist
-    makeBinaryWrapper $out/libexec/safir $out/bin/safir --chdir $out/share/safir
-  '';
-  meta.mainProgram = "safir";
-}
+    makeBinaryWrapper ${server} $out/bin/safir --chdir $out/share/safir
+  ''

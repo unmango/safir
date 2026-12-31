@@ -1,11 +1,11 @@
 namespace safir
 
-@derive(std.Json, Copy, Eq, Show)
+@derive(std.Json, std.JsonSchema, Copy, Eq, Show)
 pub struct HealthReport { pub postgres_reachable: bool }
 
 @derive(http.Api)
 pub service Health {
-    @http.get(path: "/api/health")
+    @http.get(path: "/")
     fn check() -> HealthReport
 }
 

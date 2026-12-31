@@ -1,0 +1,66 @@
+namespace safir
+
+/// A new field needs `@std.Json(omit_empty: true)`, or events stored without it
+/// would no longer match what this code stores.
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub enum StoredEvent {
+    SourceAdded { id: str, name: str, path: str },
+}
+
+priv fn StoredEvent.keys(event: StoredEvent) -> Vec<str> {
+    match event {
+        .SourceAdded { id, .. } => ["source:$id"],
+    }
+}
+
+@derive(sql.Row)
+priv struct StoredRow { position: i64, event: str }
+
+/// Matches the events after `position` that carry every one of `keys`.
+pub struct KeyQuery { pub keys: Vec<str>, pub position: i64 }
+
+@derive(Copy, Show)
+pub struct Conflict {}
+
+pub fn migrate() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.migrate([
+        sql.Migration {
+            version: 1,
+            name: "stored_events",
+            up: "CREATE TABLE stored_events (
+                position bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                type text NOT NULL,
+                data jsonb NOT NULL,
+                keys jsonb NOT NULL
+            );
+            CREATE INDEX stored_events_keys ON stored_events USING gin (keys jsonb_path_ops)",
+        },
+    ])?
+}
+
+/// Appends `events` and updates the views in one transaction.
+/// Fails with `Conflict` when a stored event already matches `unless`.
+pub fn append(events: Vec<StoredEvent>, unless: Option<KeyQuery>) needs { sql.Db } fails { sql.Error, Conflict } {
+    sql.tx_write { mut tx =>
+        lock_appends(tx)?
+        if unless is .Some(query) {
+            let matches = tx.scalar<bool>(sql"SELECT EXISTS (
+                SELECT FROM stored_events
+                WHERE position > ${query.position} AND keys @> ${std.json.encode(query.keys)}::jsonb
+            )")?
+            if matches { fail Conflict {} }
+        }
+        for event in events {
+            let _ = tx.exec(sql"INSERT INTO stored_events (type, data, keys)
+                SELECT key, value, ${std.json.encode(event.keys())}::jsonb
+                FROM jsonb_each(${std.json.encode(event)}::jsonb)")?
+            update_views(tx, event)?
+        }
+    }?
+}
+
+// One append at a time keeps positions in commit order, so a reader that
+// remembers its position never skips an event.
+priv fn lock_appends(tx: sql.Tx) needs { sql.Db } fails { sql.Error } {
+    let _ = tx.exec(sql"LOCK TABLE stored_events IN EXCLUSIVE MODE")?
+}

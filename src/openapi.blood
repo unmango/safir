@@ -1,0 +1,65 @@
+namespace safir
+
+@derive(std.Json)
+priv struct Document { openapi: str = "3.1.0", info: Info = Info {}, servers: Vec<Server> = [Server {}], paths: Map<str, Map<str, Operation>>, components: Components }
+
+@derive(std.Json)
+priv struct Info { title: str = "Safir", version: str = "0.1.0" }
+
+@derive(std.Json)
+priv struct Server { url: str = "/" }
+
+@derive(std.Json)
+priv struct Components { schemas: Map<str, std.json.Value> }
+
+@derive(std.Json)
+priv struct Operation {
+    @std.Json(rename: "requestBody", omit_empty: true) body: Option<Body>,
+    responses: Map<str, Response>,
+}
+
+@derive(std.Json)
+priv struct Body { required: bool, content: Map<str, Media> }
+
+@derive(std.Json)
+priv struct Response { description: str, @std.Json(omit_empty: true) content: Option<Map<str, Media>> }
+
+@derive(std.Json)
+priv struct Media { schema: std.json.Value }
+
+/// The OpenAPI document for `Api`. The one from `http.openapi` leaves out the
+/// bodies and schemas a typed client needs.
+pub fn openapi_document() -> str {
+    let paths: Map<str, Map<str, Operation>> = Map.new()
+    for endpoint in Api.Http.contract().endpoints {
+        let body: Option<Body> = .None
+        for param in endpoint.params {
+            if param.location is .Body { body = .Some(Body { required: param.required, content: content(param.type_name) }) }
+        }
+        let responses: Map<str, Response> = Map.new()
+        responses.insert("${endpoint.status}", Response { description: "Success", content: .Some(content(endpoint.response_type)) })
+        if endpoint.errors.contains("UnreadablePath") {
+            responses.insert("${http.status_of(UnreadablePath {})}", Response { description: "The server can't read the path", content: .None })
+        }
+        responses.insert("default", Response { description: "Error", content: .None })
+        let methods = paths.remove(endpoint.path) ?? Map.new<str, Operation>()
+        let method = std.text.lower("${endpoint.method}".replace("Method.", ""))
+        methods.insert(method, Operation { body, responses })
+        paths.insert(endpoint.path.clone(), methods)
+    }
+    let schemas: Map<str, std.json.Value> = Map.new()
+    schemas.insert("HealthReport", HealthReport.json_schema())
+    schemas.insert("NewSource", NewSource.json_schema())
+    schemas.insert("Source", Source.json_schema())
+    std.json.encode(Document { paths, components: Components { schemas } })
+}
+
+priv fn content(type_name: str) -> Map<str, Media> {
+    let is_list = type_name.starts_with("Vec<")
+    let item = if is_list { type_name[4..type_name.len() - 1].clone() } else { type_name.clone() }
+    let reference = "{\"$$ref\":\"#/components/schemas/$item\"}"
+    let schema = if type_name == "Value" { "{}" } else if is_list { "{\"type\":\"array\",\"items\":$reference}" } else { reference }
+    let media: Map<str, Media> = Map.new()
+    media.insert("application/json", Media { schema: std.json.Value.parse(schema) ?? .Null })
+    media
+}

@@ -1,4 +1,5 @@
 /.make/
 /bin/
 /web/dist/
+/web/src/api/
 node_modules/

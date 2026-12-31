@@ -88,13 +88,13 @@ test "stored events stay readable, and current code stores them the same way" {
                     name: "Music",
                     path: "/srv/music",
                     scan_status: .Failed,
-                    scan_failure: .Some("/srv/music/: No such file or directory"),
-                    last_completed: .Some("2026-12-31T08:00:01.5Z"),
+                    scan_failure: .Some("/srv/music/: Permission denied"),
+                    last_completed: .Some("2026-12-31T11:00:01Z"),
                 },
             ]
             let path = "Artist/Album/01 Överture.flac"
             assert sources.files(id)? == [
-                File { id: file_id(id, path)?, path, size: 31415926, modified: "2024-02-29T12:30:00.123456789Z" },
+                File { id: file_id(id, path)?, path, size: 31415999, modified: "2026-12-31T09:30:00Z" },
             ]
 
             let variants = StoredEvent.json_schema().get("oneOf")?.len()

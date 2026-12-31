@@ -9,13 +9,15 @@ pub enum StoredEvent {
     ScanCompleted { source: str, at: str },
     ScanFailed { source: str, at: str, reason: str },
     FileSeen { id: str, source: str, path: str, size: u64, modified: str },
+    FileChanged { id: str, source: str, path: str, size: u64, modified: str },
+    FileGone { id: str, source: str, path: str },
 }
 
 priv fn StoredEvent.keys(event: StoredEvent) -> Vec<str> {
     match event {
         .SourceAdded { id, .. } | .SourceRemoved { id } => ["source:$id"],
         .ScanStarted { source, .. } | .ScanCompleted { source, .. } | .ScanFailed { source, .. } => ["source:$source"],
-        .FileSeen { id, source, .. } => ["source:$source", "file:$id"],
+        .FileSeen { id, source, .. } | .FileChanged { id, source, .. } | .FileGone { id, source, .. } => ["source:$source", "file:$id"],
     }
 }
 

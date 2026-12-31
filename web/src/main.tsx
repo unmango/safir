@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { type FormEvent, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { getApiHealth, getApiSources, postApiSources, type Source } from './api';
 
@@ -19,17 +19,24 @@ function Health() {
 function Sources() {
   const [sources, setSources] = useState<Source[]>();
   const [problem, setProblem] = useState<string>();
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     getApiSources().then(({ data }) => (data ? setSources(data) : setProblem('Safir could not list the sources.')));
   }, []);
 
-  async function add(form: FormData) {
+  async function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const target = event.currentTarget;
+    const form = new FormData(target);
     const body = { name: String(form.get('name')), path: String(form.get('path')) };
+    setAdding(true);
     const { data, response } = await postApiSources({ body });
+    setAdding(false);
     if (data) {
       setSources((sources = []) => [...sources, data]);
       setProblem(undefined);
+      target.reset();
     } else if (response?.status === 422) {
       setProblem(`Safir can't read ${body.path}. Give the absolute path of a directory on the server.`);
     } else {
@@ -48,14 +55,16 @@ function Sources() {
           </li>
         ))}
       </ul>
-      <form action={add}>
-        <label>
-          Name <input name="name" required />
-        </label>{' '}
-        <label>
-          Path <input name="path" required />
-        </label>{' '}
-        <button>Add source</button>
+      <form onSubmit={add}>
+        <fieldset disabled={!sources || adding}>
+          <label>
+            Name <input name="name" required />
+          </label>{' '}
+          <label>
+            Path <input name="path" required />
+          </label>{' '}
+          <button>Add source</button>
+        </fieldset>
       </form>
       {problem && <p role="alert">{problem}</p>}
     </main>

@@ -13,7 +13,7 @@ One file in a source, identified by its source and its path within that source. 
 _Avoid_: media, item, asset
 
 **Scan**:
-One walk of a whole source, started on demand. A scan starts, then completes or fails. Only a completed scan can report a file gone, and a source runs one scan at a time.
+One walk of a whole source, started on demand. A scan starts, then completes or fails. Removing its source stops a scan, which then stores no further event. Only a completed scan can report a file gone, and a source runs one scan at a time.
 _Avoid_: sync, import, index, refresh
 
 **Observation**:
@@ -45,7 +45,7 @@ A fact Safir has appended to its event store. A stored event's type and fields n
 _Avoid_: message, record
 
 **Key**:
-A string on a stored event that names what the event is about, such as `source:<id>` or `file:<id>`. An append can be conditional on no newer event carrying a key. Other event stores call this a tag; Safir keeps "tag" for music files. See ADR 0003.
+A string on a stored event that names what the event is about, such as `source:<id>` or `file:<id>`. An append can be conditional on no newer event carrying a key, or no newer event of one type carrying it. Other event stores call this a tag; Safir keeps "tag" for music files. See ADR 0003.
 _Avoid_: tag, stream, aggregate id
 
 **View**:

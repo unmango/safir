@@ -31,8 +31,7 @@ priv struct Response { description: str, @std.Json(omit_empty: true) content: Op
 @derive(std.Json)
 priv struct Media { schema: std.json.Value }
 
-/// The OpenAPI document for `Api`. The one from `http.openapi` leaves out the
-/// bodies and schemas a typed client needs.
+/// `http.openapi` leaves out the bodies and schemas a typed client needs.
 pub fn openapi_document() -> str {
     let paths: Map<str, Map<str, Operation>> = Map.new()
     for endpoint in Api.Http.contract().endpoints {
@@ -45,7 +44,10 @@ pub fn openapi_document() -> str {
             if param.location is .Body { body = .Some(Body { required: param.required, content: content(param.type_name) }) }
         }
         let responses: Map<str, Response> = Map.new()
-        responses.insert("${endpoint.status}", Response { description: "Success", content: .Some(content(endpoint.response_type)) })
+        responses.insert("${endpoint.status}", Response {
+            description: "Success",
+            content: if endpoint.status == 204 { .None } else { .Some(content(endpoint.response_type)) },
+        })
         let failures = [
             ("UnreadablePath", http.status_of(UnreadablePath {}), "The server can't read the path"),
             ("UnknownSource", http.status_of(UnknownSource {}), "No such source"),

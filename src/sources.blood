@@ -52,7 +52,7 @@ impl http.Status for ScanRunning {
     fn status(_e: Self) -> u16 { 409 }
 }
 
-/// A failure the client can't act on, which `failed` has logged.
+/// The cause is logged, not sent to the client.
 @derive(Copy, Show)
 pub struct Failed {}
 
@@ -69,6 +69,9 @@ pub service Sources {
     @http.body(source)
     fn add(source: NewSource) -> Source fails { UnreadablePath, Failed }
 
+    @http.delete(path: "/{id}")
+    fn remove(id: str) -> () fails { UnknownSource, Failed }
+
     @http.post(path: "/{id}/scans", status: 202)
     fn scan(id: str) -> Source fails { UnknownSource, ScanRunning, Failed }
 
@@ -76,7 +79,6 @@ pub service Sources {
     fn files(id: str) -> Vec<File> fails { UnknownSource, Failed }
 }
 
-/// Sends each source to scan to `scans`.
 pub layer Sources.Live(scans: std.sync.Channel<Source>): Sources needs { sql.Db, SourceFiles, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     fn list() -> Vec<Source> fails { Failed } {
         sql"SELECT id, name, path, scan_status, scan_failure, last_completed FROM sources ORDER BY id".query_as<Source>() catch { e => fail failed("$e") }
@@ -99,12 +101,20 @@ pub layer Sources.Live(scans: std.sync.Channel<Source>): Sources needs { sql.Db,
         }
     }
 
+    fn remove(id: str) -> () fails { UnknownSource, Failed } {
+        let _ = find_source(id)?
+        append([.SourceRemoved { id: id.clone() }], .Some(removal_of(id))) catch {
+            Conflict { .. } => fail UnknownSource {},
+            e => fail failed("$e"),
+        }
+    }
+
     fn scan(id: str) -> Source fails { UnknownSource, ScanRunning, Failed } {
         let position = last_position() catch { e => fail failed("$e") }
         let source = find_source(id)?
         if source.scan_status is .Running { fail ScanRunning {} }
         append([.ScanStarted { source: id.clone(), at: now() }], .Some(KeyQuery { keys: ["source:$id"], position })) catch {
-            Conflict { .. } => fail ScanRunning {},
+            Conflict { .. } => { let _ = find_source(id)?; fail ScanRunning {} },
             e => fail failed("$e"),
         }
         let started = Source { scan_status: .Running, scan_failure: .None, ..source }

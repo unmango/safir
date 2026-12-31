@@ -1,10 +1,10 @@
 namespace safir
 
-/// A new field needs `@std.Json(omit_empty: true)`, or events stored without it
-/// would no longer match what this code stores.
+/// A new field needs `@std.Json(omit_empty: true)` to keep matching events stored without it.
 @derive(std.Json, std.JsonSchema, Eq, Show)
 pub enum StoredEvent {
     SourceAdded { id: str, name: str, path: str },
+    SourceRemoved { id: str },
     ScanStarted { source: str, at: str },
     ScanCompleted { source: str, at: str },
     ScanFailed { source: str, at: str, reason: str },
@@ -15,7 +15,7 @@ pub enum StoredEvent {
 
 priv fn StoredEvent.keys(event: StoredEvent) -> Vec<str> {
     match event {
-        .SourceAdded { id, .. } => ["source:$id"],
+        .SourceAdded { id, .. } | .SourceRemoved { id } => ["source:$id"],
         .ScanStarted { source, .. } | .ScanCompleted { source, .. } | .ScanFailed { source, .. } => ["source:$source"],
         .FileSeen { id, source, .. } | .FileChanged { id, source, .. } | .FileGone { id, source, .. } => ["source:$source", "file:$id"],
     }
@@ -25,7 +25,12 @@ priv fn StoredEvent.keys(event: StoredEvent) -> Vec<str> {
 priv struct StoredRow { position: i64, event: str }
 
 /// Matches the events after `position` that carry every one of `keys`.
-pub struct KeyQuery { pub keys: Vec<str>, pub position: i64 }
+pub struct KeyQuery { pub keys: Vec<str>, pub position: i64, pub type_name: Option<str> = .None }
+
+// A scan's events carry the same key, so only the type tells a removal apart.
+pub fn removal_of(source: str) -> KeyQuery {
+    KeyQuery { keys: ["source:$source"], position: 0, type_name: .Some("SourceRemoved") }
+}
 
 @derive(Copy, Show)
 pub struct Conflict {}
@@ -43,16 +48,15 @@ pub fn migrate() needs { sql.Db } fails { sql.Error } {
             );
             CREATE INDEX stored_events_keys ON stored_events USING gin (keys jsonb_path_ops)",
         },
+        sql.Migration { version: 2, name: "stored_events_type", up: "CREATE INDEX stored_events_type ON stored_events (type)" },
     ])?
 }
 
-/// The position of the newest stored event. Read it before the view a condition
-/// rests on, so that an event the view missed is always newer.
+/// Read this before the view a condition rests on, so an event the view missed is always newer.
 pub fn last_position() -> i64 needs { sql.Db } fails { sql.Error } {
     sql"SELECT coalesce(max(position), 0) FROM stored_events".scalar<i64>()?
 }
 
-/// Appends `events` and updates the views in one transaction.
 /// Fails with `Conflict` when a stored event already matches `unless`.
 pub fn append(events: Vec<StoredEvent>, unless: Option<KeyQuery>) needs { sql.Db } fails { sql.Error, Conflict } {
     sql.tx_write { mut tx =>
@@ -61,6 +65,7 @@ pub fn append(events: Vec<StoredEvent>, unless: Option<KeyQuery>) needs { sql.Db
             let matches = tx.scalar<bool>(sql"SELECT EXISTS (
                 SELECT FROM stored_events
                 WHERE position > ${query.position} AND keys @> ${std.json.encode(query.keys)}::jsonb
+                    AND type = coalesce(${query.type_name}, type)
             )")?
             if matches { fail Conflict {} }
         }
@@ -73,8 +78,7 @@ pub fn append(events: Vec<StoredEvent>, unless: Option<KeyQuery>) needs { sql.Db
     }?
 }
 
-// One append at a time keeps positions in commit order, so a reader that
-// remembers its position never skips an event.
+// Positions must follow commit order, or a reader that remembers its position skips events.
 priv fn lock_appends(tx: sql.Tx) needs { sql.Db } fails { sql.Error } {
     let _ = tx.exec(sql"LOCK TABLE stored_events IN EXCLUSIVE MODE")?
 }

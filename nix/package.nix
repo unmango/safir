@@ -25,8 +25,7 @@ let
     ];
   };
 
-  # The AWS-LC archives that crypto.awslc's package.blood names, from the same
-  # project's GitHub releases.
+  # Keep in step with the archives in Blood's pkg/crypto/awslc/package.blood.
   awslcArchives = {
     x86_64-linux = {
       name = "linux-x64";

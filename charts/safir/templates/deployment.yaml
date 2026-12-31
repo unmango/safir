@@ -6,7 +6,7 @@ metadata:
     app.kubernetes.io/name: safir
     app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
-  # Safir runs as a single instance, so an upgrade stops the old pod first.
+  # Safir runs as a single instance.
   replicas: 1
   strategy:
     type: Recreate
@@ -28,9 +28,14 @@ spec:
       nodeSelector:
         kubernetes.io/arch: amd64
       securityContext:
-        runAsNonRoot: true
-        seccompProfile:
-          type: RuntimeDefault
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.media }}
+      volumes:
+        {{- range . }}
+        - name: {{ .name | quote }}
+          {{- toYaml .volume | nindent 10 }}
+        {{- end }}
+      {{- end }}
       containers:
         - name: safir
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
@@ -47,6 +52,14 @@ spec:
                   name: {{ .existingSecret | default (printf "%s-database" $.Release.Name) }}
                   key: {{ if .existingSecret }}{{ .existingSecretKey }}{{ else }}url{{ end }}
                   {{- end }}
+          {{- with .Values.media }}
+          volumeMounts:
+            {{- range . }}
+            - name: {{ .name | quote }}
+              mountPath: /media/{{ .name }}
+              readOnly: true
+            {{- end }}
+          {{- end }}
           ports:
             - name: http
               containerPort: 8080

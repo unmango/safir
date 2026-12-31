@@ -1,11 +1,10 @@
 namespace safir
 
-// How many sources can scan at once. Each worker holds a database connection.
+// Each worker holds a database connection.
 priv const SCAN_WORKERS: u64 = 4
 
 pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict, sql.Error, std.json.Bad, Conflict } {
     provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
-        // The web build generates its client from this document.
         if std.sys.Env.arg(0) == .Some("openapi") {
             std.sys.Stdio.write_out(openapi_document())?
             return 0

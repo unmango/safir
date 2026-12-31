@@ -2,7 +2,6 @@ namespace safir
 
 priv const OBSERVED_BATCH: u64 = 500
 
-/// Runs the scans that `requests` names one at a time, until the scope is cancelled.
 pub fn run_scans(requests: std.sync.Channel<Source>) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
     while (try requests.recv()) is .Ok(source) { scan(source) }
 }
@@ -12,16 +11,16 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.s
     let failure: Option<str> = try { last_events = record_files(source)?; .None } catch {
         std.sys.IoError { path, kind } => .Some("$path: $kind"),
         std.Malformed { .. } => .Some("the source's id is not a UUID"),
-        Conflict { .. } => .Some("conflict without a condition"),
+        Conflict { .. } => return,
         e => .Some("$e"),
     }
     last_events.push(match failure {
         .Some(reason) => .ScanFailed { source: source.id.clone(), at: now(), reason: reason.clone() },
         .None => .ScanCompleted { source: source.id.clone(), at: now() },
     })
-    // Without its last event a scan would count as running, so keep trying.
+    // Without its last event a scan would count as running.
     while !std.tasks.scope_cancelled() {
-        try { append(last_events, .None)?; return } catch {
+        try { append(last_events, .Some(removal_of(source.id)))?; return } catch {
             Conflict { .. } => return,
             e => std.sys.Stdio.eprintln("safir: can't record the end of a scan: $e"),
         }
@@ -30,14 +29,14 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.s
 }
 
 priv fn record_files(source: Source) -> Vec<StoredEvent>
-    needs { sql.Db, SourceFiles } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
+    needs { sql.Db, SourceFiles, std.tasks.Tasks } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
 {
     let unseen: Map<str, File> = Map.new()
     for file in sql"SELECT id, path, size, modified FROM files WHERE source = ${source.id}".query_as<File>()? {
         unseen.insert(file.path.clone(), file.clone())
     }
     let observed: Vec<StoredEvent> = []
-    let found = SourceFiles.walk(source.path)?
+    let found = walk_unless_removed(source)?
     // An unmounted disk leaves an empty directory behind.
     if found.is_empty() && !unseen.is_empty() { fail std.sys.io(.NotFound, "${source.path} (empty, but it had files before)") }
     for file in found {
@@ -49,14 +48,35 @@ priv fn record_files(source: Source) -> Vec<StoredEvent>
             }
             .None => .FileSeen { id: file_id(source.id, path)?, source: source.id.clone(), path, size, modified }
         })
-        if observed.len() == OBSERVED_BATCH { append(std.mem.take(mut observed), .None)? }
+        if observed.len() == OBSERVED_BATCH { append(std.mem.take(mut observed), .Some(removal_of(source.id)))? }
     }
-    append(observed, .None)?
+    append(observed, .Some(removal_of(source.id)))?
     // Only a completed scan can report a file gone.
     [.FileGone { id: file.id.clone(), source: source.id.clone(), path: file.path.clone() } for file in unseen.values()]
 }
 
-/// Records every scan that was running when Safir last stopped as failed.
+priv fn walk_unless_removed(source: Source) -> Vec<FoundFile>
+    needs { sql.Db, SourceFiles, std.tasks.Tasks } fails { sql.Error, Conflict, std.sys.IoError }
+{
+    let root = source.path.clone()
+    fail_if_removed(source.id)?
+    scope {
+        let walk = fork { SourceFiles.walk(root)? }
+        // A walk appends nothing, so no append condition can stop it.
+        try {
+            while !walk.is_finished() {
+                fail_if_removed(source.id)?
+                std.tasks.sleep(std.time.millis(100)) ?? break
+            }
+        } catch { e => { walk.cancel(); fail e } }
+        walk.join()?
+    }
+}
+
+priv fn fail_if_removed(source: str) needs { sql.Db } fails { sql.Error, Conflict } {
+    if !sql"SELECT EXISTS (SELECT FROM sources WHERE id = $source)".scalar<bool>()? { fail Conflict {} }
+}
+
 pub fn fail_interrupted_scans() needs { sql.Db, std.sys.Clock } fails { sql.Error, Conflict } {
     let sources = sql.column<str>(sql"SELECT id FROM sources WHERE scan_status = 'running'")?
     append([.ScanFailed { source, at: now(), reason: "Safir stopped during the scan" } for source in move sources], .None)?

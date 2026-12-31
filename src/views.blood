@@ -57,5 +57,11 @@ priv fn update_views(tx: sql.Tx, event: StoredEvent) needs { sql.Db } fails { sq
             let _ = tx.exec(sql"INSERT INTO files (id, source, path, size, modified)
                 VALUES ($id, $source, $path, $size, $modified)")?
         }
+        .FileChanged { id, size, modified, .. } => {
+            let _ = tx.exec(sql"UPDATE files SET size = $size, modified = $modified WHERE id = $id")?
+        }
+        .FileGone { id, .. } => {
+            let _ = tx.exec(sql"DELETE FROM files WHERE id = $id")?
+        }
     }
 }

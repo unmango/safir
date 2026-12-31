@@ -1,6 +1,6 @@
 namespace safir
 
-priv const SEEN_BATCH: u64 = 500
+priv const OBSERVED_BATCH: u64 = 500
 
 /// Runs the scans that `requests` names one at a time, until the scope is cancelled.
 pub fn run_scans(requests: std.sync.Channel<Source>) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
@@ -8,19 +8,20 @@ pub fn run_scans(requests: std.sync.Channel<Source>) needs { sql.Db, SourceFiles
 }
 
 priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
-    let failure: Option<str> = try { record_files(source)?; .None } catch {
+    let ended: Vec<StoredEvent> = []
+    let failure: Option<str> = try { ended = record_files(source)?; .None } catch {
         std.sys.IoError { path, kind } => .Some("$path: $kind"),
         std.Malformed { .. } => .Some("the source's id is not a UUID"),
         Conflict { .. } => .Some("conflict without a condition"),
         e => .Some("$e"),
     }
-    let ended: StoredEvent = match failure {
+    ended.push(match failure {
         .Some(reason) => .ScanFailed { source: source.id.clone(), at: now(), reason: reason.clone() },
         .None => .ScanCompleted { source: source.id.clone(), at: now() },
-    }
+    })
     // Without its last event a scan would count as running, so keep trying.
     while !std.tasks.scope_cancelled() {
-        try { append([ended.clone()], .None)?; return } catch {
+        try { append(ended.clone(), .None)?; return } catch {
             Conflict { .. } => return,
             e => std.sys.Stdio.eprintln("safir: can't record the end of a scan: $e"),
         }
@@ -28,24 +29,29 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, std.tasks.Tasks, std.s
     }
 }
 
-priv fn record_files(source: Source)
+/// Records the new and changed files, and returns a `FileGone` for each file the
+/// walk didn't find, to append only as the scan completes.
+priv fn record_files(source: Source) -> Vec<StoredEvent>
     needs { sql.Db, SourceFiles } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
 {
-    let known: Set<str> = Set.new()
-    for path in move sql.column<str>(sql"SELECT path FROM files WHERE source = ${source.id}")? { known.insert(path) }
-    let seen: Vec<StoredEvent> = []
-    for file in SourceFiles.walk(source.path)? {
-        if known.contains(file.path) { continue }
-        seen.push(.FileSeen {
-            id: file_id(source.id, file.path)?,
-            source: source.id.clone(),
-            path: file.path.clone(),
-            size: file.size,
-            modified: std.time.format_rfc3339(file.modified),
-        })
-        if seen.len() == SEEN_BATCH { append(std.mem.take(mut seen), .None)? }
+    let missing: Map<str, File> = Map.new()
+    for file in sql"SELECT id, path, size, modified FROM files WHERE source = ${source.id}".query_as<File>()? {
+        missing.insert(file.path.clone(), file.clone())
     }
-    append(seen, .None)?
+    let observed: Vec<StoredEvent> = []
+    for file in SourceFiles.walk(source.path)? {
+        let (path, size, modified) = (file.path.clone(), file.size, std.time.format_rfc3339(file.modified))
+        observed.push(match missing.remove(path) {
+            .Some(known) => {
+                if known.size == size && known.modified == modified { continue }
+                .FileChanged { id: known.id.clone(), source: source.id.clone(), path, size, modified }
+            }
+            .None => .FileSeen { id: file_id(source.id, path)?, source: source.id.clone(), path, size, modified }
+        })
+        if observed.len() == OBSERVED_BATCH { append(std.mem.take(mut observed), .None)? }
+    }
+    append(observed, .None)?
+    [.FileGone { id: file.id.clone(), source: source.id.clone(), path: file.path.clone() } for file in missing.values()]
 }
 
 /// Records every scan that was running when Safir last stopped as failed.

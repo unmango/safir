@@ -81,11 +81,62 @@ test "a scan records every file in the source" {
                 assert failed.last_completed == completed.last_completed
                 assert sources.files(added.id)? == files
 
-                disk.with_mutex { mut disk_files => disk_files = .Some([music("b.flac", "four"), music("c.wav", "c")]) }
+                disk.with_mutex { mut disk_files => disk_files = .Some([music("a/a.mp3", ""), music("b.flac", "four")]) }
                 let _ = sources.scan(added.id)?
                 let again = scanned(sources)?
                 assert again.scan_status is .Completed && again.scan_failure is .None
-                assert sources.files(added.id)?.len() == 3
+                assert sources.files(added.id)? == files
+            }
+        }
+    }
+}
+
+test "a later scan records only what changed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_rescans"))?
+        defer pool.close()
+        let scans = std.sync.Channel.unbounded<Source>()
+        defer scans.release()
+        let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([
+            music("grown.flac", "four"), music("moved.flac", "four"), music("same.flac", "four"), music("touched.flac", "four"),
+        ]))
+        defer disk.release_mutex()
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_rescans")?
+            let sources = Sources.Http.Client { base: "http://local/api/sources" }
+            let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
+            scope {
+                let worker = fork { provide { sql.pg.Pooled(pool) } { run_scans(scans) } }
+                defer worker.cancel()
+                let _ = sources.scan(id)?
+                assert scanned(sources)?.scan_status is .Completed
+
+                disk.with_mutex { mut files =>
+                    files = .Some([
+                        music("a/moved.flac", "four"),
+                        music("grown.flac", "fives"),
+                        music("same.flac", "four"),
+                        MemoryFile { modified: std.time.Timestamp { ns: 2_500_000_000 }, ..music("touched.flac", "four") },
+                    ])
+                }
+                let before = last_position()?
+                let _ = sources.scan(id)?
+                assert scanned(sources)?.scan_status is .Completed
+                let files = sources.files(id)?
+                let (old, new) = ("1970-01-01T00:00:01.5Z", "1970-01-01T00:00:02.5Z")
+                assert files == [
+                    File { id: file_id(id, "a/moved.flac")?, path: "a/moved.flac", size: 4, modified: old.clone() },
+                    File { id: file_id(id, "grown.flac")?, path: "grown.flac", size: 5, modified: old.clone() },
+                    File { id: file_id(id, "same.flac")?, path: "same.flac", size: 4, modified: old.clone() },
+                    File { id: file_id(id, "touched.flac")?, path: "touched.flac", size: 4, modified: new.clone() },
+                ]
+                // The scan's start and end, two changed files, one seen and one gone.
+                assert last_position()? == before + 6
+
+                let _ = sources.scan(id)?
+                assert scanned(sources)?.scan_status is .Completed
+                assert sources.files(id)? == files
+                assert last_position()? == before + 8
             }
         }
     }

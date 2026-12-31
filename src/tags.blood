@@ -1,10 +1,8 @@
 namespace safir
 
-/// The text a file carries about its music, as the file has it. The year is the
-/// exception: it is the first four digits of the file's date.
 @derive(std.Json, std.JsonSchema, Eq, Show)
 pub struct Tags {
-    // Stored events hold these, so a new field needs `omit_empty` too.
+    // Without `omit_empty`, a new field changes how existing events are stored.
     @std.Json(omit_empty: true) pub artist: Option<str>,
     @std.Json(omit_empty: true) pub album_artist: Option<str>,
     @std.Json(omit_empty: true) pub album: Option<str>,
@@ -20,13 +18,11 @@ impl sql.FromVal for Tags {
     }
 }
 
-// Keeps one file's stored event well under the largest message `pg` sends.
+// `pg` rejects messages over 64 MiB, and one rejected event fails the whole scan.
 priv const MAX_TAG_BYTES: u64 = 4096
 
-/// The tag reader port.
 pub shareable service TagReader {
-    /// Whether the name at `path` is of a format this adapter reads, so a scan
-    /// needn't read the bytes of any other file.
+    /// Saves a scan from reading files this adapter has no tags for.
     fn reads(path: str) -> bool
 
     fn tags(bytes: [u8]) -> Option<Tags>
@@ -51,12 +47,10 @@ pub layer FlacTags: TagReader {
     }
 }
 
-/// The Vorbis comments of a FLAC file, by upper-case name. RFC 9639, section 8.
 priv fn flac_comments(bytes: [u8]) -> Option<Map<str, str>> {
     let reader = std.bytes.Reader.new(bytes)
     if reader.take(4)? != b"fLaC" { return .None }
     while true {
-        // A byte of last-block flag and block type, then a 24-bit length.
         let header = reader.u32_be()?
         let block = std.bytes.Reader.new(reader.take((header & 0xff_ffff).to_u64())?)
         if (header >> 24) & 0x7f == 4 { return vorbis_comments(block) }

@@ -102,7 +102,6 @@ test "a scan records the tags of FLAC files, and every other file without tags" 
         let flac = std.sys.Fs.read("src/tagged.flac")?
         let with_nul = flac.clone()
         with_nul[std.bytes.find(flac, 0, flac.len(), b"Human")] = 0
-        // One comment block that holds nothing but a title too long to store.
         let long = "TITLE=${"a".repeat(5000)}"
         let long_title: Vec<u8> = std.bytes.of_str("fLaC")
         long_title.push_u32_be(0x8400_0000 | (long.len() + 12).to_u32())

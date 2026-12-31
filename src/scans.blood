@@ -39,7 +39,7 @@ priv fn record_files(source: Source)
         if known.contains(file.path) { continue }
         let bytes: Vec<u8> = if TagReader.reads(file.path) {
             SourceFiles.read(source.path, file.path) catch {
-                // Gone since the walk, so there is no file to record.
+                // Deleted since the walk.
                 std.sys.IoError { kind: .NotFound, .. } => continue,
                 e => {
                     std.sys.Stdio.eprintln("safir: can't read tags: $e")

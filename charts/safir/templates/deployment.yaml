@@ -1,0 +1,63 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: safir
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  # Safir runs as a single instance, so an upgrade stops the old pod first.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: safir
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: safir
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        # Restarts the pod when database.url changes.
+        checksum/database: {{ .Values.database.url | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      # The release publishes an amd64 image only.
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: safir
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  {{- with .Values.database }}
+                  name: {{ .existingSecret | default (printf "%s-database" $.Release.Name) }}
+                  key: {{ if .existingSecret }}{{ .existingSecretKey }}{{ else }}url{{ end }}
+                  {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          # Checks only the server: a restart would not bring Postgres back.
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

@@ -16,7 +16,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict, sql.Error, std.
         provide { sql.pg.Pooled(pool), Health.Live, Sources.Live, Api.Live, Api.Http.App, WebUi("web/dist") } {
             migrate()?
             rebuild_views()?
-            let listener = http.listen(8080)?
+            let listener = http.listen_on(http.ANY_ADDR, 8080)?
             defer { std.sys.Net.close(move listener) ?? () }
             let signals = std.sys.Signals.open([.Int, .Term])?
             defer signals.close() ?? ()

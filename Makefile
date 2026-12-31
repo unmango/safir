@@ -3,7 +3,7 @@ SHELL := bash
 PGDATA := .make/postgres
 export DATABASE_URL ?= postgres://safir:safir@127.0.0.1:5433/postgres
 
-.PHONY: build server web check test run db db-stop
+.PHONY: build server web check test test-chart run db db-stop
 
 build: server web
 
@@ -26,6 +26,12 @@ check:
 
 test: db
 	blood test
+
+test-chart: export KUBECONFIG := $(CURDIR)/.make/kubeconfig
+test-chart:
+	nix run .#image.copyTo -- docker-daemon:safir:test
+	mkdir -p .make
+	hack/test-chart.sh
 
 run: build db
 	bin/safir

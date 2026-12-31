@@ -1,0 +1,14 @@
+image:
+  repository: ghcr.io/unmango/safir
+  # Defaults to the chart's appVersion.
+  tag: ""
+
+# Set one of url and existingSecret.
+database:
+  # A postgres:// connection string.
+  url: ""
+  # The name of a Secret that holds the connection string.
+  existingSecret: ""
+  existingSecretKey: url
+
+resources: {}

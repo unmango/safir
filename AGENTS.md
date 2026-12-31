@@ -11,6 +11,7 @@ make build    # Build the server into bin/safir and the web UI into web/dist
 make run      # Build, start Postgres and serve http://localhost:8080
 make test     # Start Postgres and run the tests against it
 make check    # Type-check and lint the server
+make test-chart  # Install the image and the chart on a throwaway kind cluster (needs Docker)
 make db-stop  # Stop Postgres
 ```
 
@@ -23,9 +24,16 @@ A new response or body type also needs a line in the `schemas` map in `src/opena
 `src/stored_events.json` holds events exactly as Safir stored them.
 Only ever add entries to it, one or more for each new stored event type.
 
-The Blood version is pinned in `package.blood` and `flake.nix`.
+`nix build` builds the server and the web UI, and `nix build .#image` builds the container image with nix2container.
+After changing `web/yarn.lock` or `package.lock`, update the matching hash in `nix/package.nix`.
+
+The Blood version is pinned in `package.blood` and `nix/blood.nix`.
 To upgrade, change both, with the archive hashes from the release's `SHA256SUMS.txt`, then run `blood pkg update`.
+Then match the AWS-LC archives in `nix/package.nix` to the ones Blood's `pkg/crypto/awslc/package.blood` names.
 `blood guide` documents the language, and `blood show NAME` prints a symbol's source.
+
+release-please opens a release pull request from the Conventional Commits on `main`.
+Merging it tags `v<version>` and publishes the image and the chart to ghcr.io.
 
 ## Agent skills
 

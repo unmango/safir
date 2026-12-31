@@ -1,6 +1,6 @@
 import { type FormEvent, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { getApiHealth, getApiSources, postApiSources, postApiSourcesByIdScans, type Source } from './api';
+import { deleteApiSourcesById, getApiHealth, getApiSources, postApiSources, postApiSourcesByIdScans, type Source } from './api';
 
 function Health() {
   const [status, setStatus] = useState('checking');
@@ -55,6 +55,13 @@ function Sources() {
     await refresh();
   }
 
+  async function remove({ id, name }: Source) {
+    if (!confirm(`Remove ${name}? Its files leave Safir, but stay on disk.`)) return;
+    const { response } = await deleteApiSourcesById({ path: { id } });
+    setProblem(response?.ok || response?.status === 404 ? undefined : `Safir could not remove ${name}.`);
+    await refresh();
+  }
+
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const target = event.currentTarget;
@@ -84,7 +91,8 @@ function Sources() {
             {source.name}: <code>{source.path}</code> ({scanSummary(source)}){' '}
             <button disabled={source.scan_status === 'running'} onClick={() => scan(source)}>
               Scan
-            </button>
+            </button>{' '}
+            <button onClick={() => remove(source)}>Remove</button>
           </li>
         ))}
       </ul>

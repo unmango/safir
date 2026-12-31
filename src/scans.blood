@@ -11,7 +11,7 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, TagReader, std.tasks.T
     let failure: Option<str> = try { record_files(source)?; .None } catch {
         std.sys.IoError { path, kind } => .Some("$path: $kind"),
         std.Malformed { .. } => .Some("the source's id is not a UUID"),
-        Conflict { .. } => .Some("conflict without a condition"),
+        Conflict { .. } => return,
         e => .Some("$e"),
     }
     let ended: StoredEvent = match failure {
@@ -20,7 +20,7 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, TagReader, std.tasks.T
     }
     // Without its last event a scan would count as running, so keep trying.
     while !std.tasks.scope_cancelled() {
-        try { append([ended.clone()], .None)?; return } catch {
+        try { append([ended.clone()], .Some(removal_of(source.id)))?; return } catch {
             Conflict { .. } => return,
             e => std.sys.Stdio.eprintln("safir: can't record the end of a scan: $e"),
         }
@@ -29,15 +29,16 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, TagReader, std.tasks.T
 }
 
 priv fn record_files(source: Source)
-    needs { sql.Db, SourceFiles, TagReader, std.sys.Stdio } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
+    needs { sql.Db, SourceFiles, TagReader, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
 {
     let known: Set<str> = Set.new()
     for path in move sql.column<str>(sql"SELECT path FROM files WHERE source = ${source.id}")? { known.insert(path) }
     let seen: Vec<StoredEvent> = []
-    for file in SourceFiles.walk(source.path)? {
+    for file in walk_unless_removed(source)? {
         if std.tasks.scope_cancelled() { fail std.sys.io(.Other { code: std.os.ECANCELED }, source.path) }
         if known.contains(file.path) { continue }
         let bytes: Vec<u8> = if TagReader.reads(file.path) {
+            fail_if_removed(source.id)?
             SourceFiles.read(source.path, file.path) catch {
                 // Deleted since the walk.
                 std.sys.IoError { kind: .NotFound, .. } => continue,
@@ -55,9 +56,31 @@ priv fn record_files(source: Source)
             modified: std.time.format_rfc3339(file.modified),
             tags: TagReader.tags(bytes),
         })
-        if seen.len() == SEEN_BATCH { append(std.mem.take(mut seen), .None)? }
+        if seen.len() == SEEN_BATCH { append(std.mem.take(mut seen), .Some(removal_of(source.id)))? }
     }
-    append(seen, .None)?
+    append(seen, .Some(removal_of(source.id)))?
+}
+
+priv fn walk_unless_removed(source: Source) -> Vec<FoundFile>
+    needs { sql.Db, SourceFiles, std.tasks.Tasks } fails { sql.Error, Conflict, std.sys.IoError }
+{
+    let root = source.path.clone()
+    fail_if_removed(source.id)?
+    scope {
+        let walk = fork { SourceFiles.walk(root)? }
+        // A walk appends nothing, so no append condition can stop it.
+        try {
+            while !walk.is_finished() {
+                fail_if_removed(source.id)?
+                std.tasks.sleep(std.time.millis(100)) ?? break
+            }
+        } catch { e => { walk.cancel(); fail e } }
+        walk.join()?
+    }
+}
+
+priv fn fail_if_removed(source: str) needs { sql.Db } fails { sql.Error, Conflict } {
+    if !sql"SELECT EXISTS (SELECT FROM sources WHERE id = $source)".scalar<bool>()? { fail Conflict {} }
 }
 
 /// Records every scan that was running when Safir last stopped as failed.

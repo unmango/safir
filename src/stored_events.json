@@ -33,5 +33,15 @@
     "type": "FileSeen",
     "data": { "id": "35ef9eea-8f85-546f-b530-8f3097a33810", "source": "019b7304-6c00-7000-8000-000000000001", "path": "Artist/Album/02 Human Behaviour.flac", "size": 267, "modified": "2024-02-29T12:30:00Z", "tags": { "artist": "Björk", "album_artist": "Björk & Guests", "album": "Début", "title": "Human Behaviour", "track_number": "2/11", "disc_number": "1", "year": "1993" } },
     "keys": ["source:019b7304-6c00-7000-8000-000000000001", "file:35ef9eea-8f85-546f-b530-8f3097a33810"]
+  },
+  {
+    "type": "SourceAdded",
+    "data": { "id": "019b7304-6c00-7000-8000-000000000002", "name": "Old music", "path": "/srv/old" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000002"]
+  },
+  {
+    "type": "SourceRemoved",
+    "data": { "id": "019b7304-6c00-7000-8000-000000000002" },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000002"]
   }
 ]

@@ -69,6 +69,9 @@ pub service Sources {
     @http.body(source)
     fn add(source: NewSource) -> Source fails { UnreadablePath, Failed }
 
+    @http.delete(path: "/{id}")
+    fn remove(id: str) -> () fails { UnknownSource, Failed }
+
     @http.post(path: "/{id}/scans", status: 202)
     fn scan(id: str) -> Source fails { UnknownSource, ScanRunning, Failed }
 
@@ -99,12 +102,20 @@ pub layer Sources.Live(scans: std.sync.Channel<Source>): Sources needs { sql.Db,
         }
     }
 
+    fn remove(id: str) -> () fails { UnknownSource, Failed } {
+        let _ = find_source(id)?
+        append([.SourceRemoved { id: id.clone() }], .Some(removal_of(id))) catch {
+            Conflict { .. } => fail UnknownSource {},
+            e => fail failed("$e"),
+        }
+    }
+
     fn scan(id: str) -> Source fails { UnknownSource, ScanRunning, Failed } {
         let position = last_position() catch { e => fail failed("$e") }
         let source = find_source(id)?
         if source.scan_status is .Running { fail ScanRunning {} }
         append([.ScanStarted { source: id.clone(), at: now() }], .Some(KeyQuery { keys: ["source:$id"], position })) catch {
-            Conflict { .. } => fail ScanRunning {},
+            Conflict { .. } => { let _ = find_source(id)?; fail ScanRunning {} },
             e => fail failed("$e"),
         }
         let started = Source { scan_status: .Running, scan_failure: .None, ..source }

@@ -145,4 +145,8 @@ test "the OpenAPI document describes every operation" {
     for reference in document.split("#/components/schemas/").slice(1, document.split("#/components/schemas/").len()) {
         assert schemas.contains("\"${reference.split("\"")[0]}\":")
     }
+    let documented = [name.clone() for (name, _, _) in failures()]
+    for endpoint in Api.Http.contract().endpoints {
+        for error in endpoint.errors { assert documented.contains(error) }
+    }
 }

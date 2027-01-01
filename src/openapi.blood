@@ -49,14 +49,7 @@ pub fn openapi_document() -> str {
             description: "Success",
             content: if endpoint.status == 204 { .None } else { .Some(content(endpoint.response_type)) },
         })
-        let failures = [
-            ("UnreadablePath", http.status_of(UnreadablePath {}), "The server can't read the path"),
-            ("UnknownSource", http.status_of(UnknownSource {}), "No such source"),
-            ("UnknownTrack", http.status_of(UnknownTrack {}), "No such track"),
-            ("UnknownBlob", http.status_of(UnknownBlob {}), "No such blob"),
-            ("ScanRunning", http.status_of(ScanRunning {}), "The source has a running scan"),
-        ]
-        for (name, status, description) in failures {
+        for (name, status, description) in failures() {
             if endpoint.errors.contains(name) { responses.insert("$status", Response { description: description.clone(), content: .None }) }
         }
         responses.insert("default", Response { description: "Error", content: .None })
@@ -76,6 +69,17 @@ pub fn openapi_document() -> str {
     schemas.insert("Track", Track.json_schema())
     schemas.insert("UnsortedFile", UnsortedFile.json_schema())
     std.json.encode(Document { paths, components: Components { schemas } })
+}
+
+priv fn failures() -> Vec<(str, u16, str)> {
+    [
+        ("UnreadablePath", http.status_of(UnreadablePath {}), "The server can't read the path"),
+        ("UnknownSource", http.status_of(UnknownSource {}), "No such source"),
+        ("UnknownTrack", http.status_of(UnknownTrack {}), "No such track"),
+        ("UnknownBlob", http.status_of(UnknownBlob {}), "No such blob"),
+        ("ScanRunning", http.status_of(ScanRunning {}), "The source has a running scan"),
+        ("Failed", http.status_of(Failed {}), "The server failed"),
+    ]
 }
 
 priv fn content(type_name: str) -> Map<str, Media> {

@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.1](https://github.com/unmango/safir/compare/v0.1.0...v0.1.1) (2027-01-01)
+
+
+### Features
+
+* let the tag reader decide which files to read again ([#1016](https://github.com/unmango/safir/issues/1016)) ([758e17e](https://github.com/unmango/safir/commit/758e17effa4e8ce9a58f25e0addffaa27b44b260)), refs [#1007](https://github.com/unmango/safir/issues/1007)
+
+
+### Bug Fixes
+
+* **deps:** patch js-yaml and cross-spawn and update dependencies ([#1003](https://github.com/unmango/safir/issues/1003)) ([928f05b](https://github.com/unmango/safir/commit/928f05bc1a6d00bca25048b2b73baf426f8d5638))
+* document every error a route declares ([#1014](https://github.com/unmango/safir/issues/1014)) ([cb37f66](https://github.com/unmango/safir/commit/cb37f66e85d2bf14d3992b89c42bfa5da07374ce)), refs [#1011](https://github.com/unmango/safir/issues/1011)
+* report the release version in the OpenAPI document ([#1013](https://github.com/unmango/safir/issues/1013)) ([edd8268](https://github.com/unmango/safir/commit/edd8268390c6c4c68cf45d9ada3c86e736c719d2)), refs [#1012](https://github.com/unmango/safir/issues/1012)
+* start a scan when the one before it ends during the start ([#1015](https://github.com/unmango/safir/issues/1015)) ([697c219](https://github.com/unmango/safir/commit/697c219f95badbbf09bf3682fe7a92fd031c3a3d)), refs [#1006](https://github.com/unmango/safir/issues/1006)
+
 ## 0.1.0 (2027-01-01)
 
 

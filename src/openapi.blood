@@ -4,7 +4,7 @@ namespace safir
 priv struct Document { openapi: str = "3.1.0", info: Info = Info {}, servers: Vec<Server> = [Server {}], paths: Map<str, Map<str, Operation>>, components: Components }
 
 @derive(std.Json)
-priv struct Info { title: str = "Safir", version: str = "0.1.0" } // x-release-please-version
+priv struct Info { title: str = "Safir", version: str = "0.1.1" } // x-release-please-version
 
 @derive(std.Json)
 priv struct Server { url: str = "/" }

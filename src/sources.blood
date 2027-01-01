@@ -110,17 +110,7 @@ pub layer Sources.Live(scans: std.sync.Channel<Source>): Sources needs { sql.Db,
     }
 
     fn scan(id: str) -> Source fails { UnknownSource, ScanRunning, Failed } {
-        let position = last_position() catch { e => fail failed("$e") }
-        let source = find_source(id)?
-        if source.scan_status is .Running { fail ScanRunning {} }
-        append([.ScanStarted { source: id.clone(), at: now() }], .Some(KeyQuery { keys: ["source:$id"], position })) catch {
-            Conflict { .. } => { let _ = find_source(id)?; fail ScanRunning {} },
-            e => fail failed("$e"),
-        }
-        let started = Source { scan_status: .Running, scan_failure: .None, ..source }
-        // A closed channel means Safir is stopping, and the next start fails the scan.
-        let _ = scans.send(started.clone())
-        started
+        start_scan(scans, id)?
     }
 
     fn files(id: str) -> Vec<File> fails { UnknownSource, Failed } {

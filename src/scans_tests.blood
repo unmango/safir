@@ -407,6 +407,49 @@ test "a source runs one scan at a time, and a restart fails the one it interrupt
     }
 }
 
+test "a scan starts when the one before it ends while the start is in progress" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_start_race"))?
+        defer pool.close()
+        let scans = std.sync.Channel.unbounded<Source>()
+        defer scans.release()
+        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_start_race")?
+            let sources = Sources.Http.Client { base: "http://local/api/sources" }
+            let id = sources.add(NewSource { name: "Music", path: "/tmp" })?.id
+            let _ = sources.scan(id)?
+            let locked = std.sync.Channel.unbounded<bool>()
+            defer locked.release()
+            scope {
+                let ending = fork { provide { sql.pg.Pooled(pool) } { end_scan_once_a_start_waits(id, locked)? } }
+                let _ = locked.recv_timeout(5_000_000_000)
+                let status = http.call(.Post, "/api/sources/$id/scans").status
+                assert ending.join()?
+                assert status == 202
+            }
+            assert scans.len() == 2
+            assert sources.list()?[0].scan_status is .Running
+        }
+    }
+}
+
+/// Returns whether a start waited.
+priv fn end_scan_once_a_start_waits(source: str, locked: std.sync.Channel<bool>) -> bool needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        // A start can still read the last position, but not the source.
+        let _ = tx.exec(sql"LOCK TABLE sources IN ACCESS EXCLUSIVE MODE")?
+        let _ = locked.send(true)
+        let waited = false
+        for _ in 0..500 {
+            waited = tx.scalar<bool>(sql"SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND relation = 'sources'::regclass)")?
+            if waited { break }
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+        provide { sql.InTx(tx.id()) } { append([.ScanCompleted { source: source.clone(), at: now() }], .None) catch { Conflict { .. } => { waited = false }, _ => ? } }
+        waited
+    }?
+}
+
 priv layer EndlessFiles(walking: std.sync.Channel<bool>): SourceFiles needs { std.tasks.Tasks } {
     fn check(_root: str) fails { std.sys.IoError } {}
 

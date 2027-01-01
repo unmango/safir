@@ -51,6 +51,7 @@ pub fn openapi_document() -> str {
         let failures = [
             ("UnreadablePath", http.status_of(UnreadablePath {}), "The server can't read the path"),
             ("UnknownSource", http.status_of(UnknownSource {}), "No such source"),
+            ("UnknownBlob", http.status_of(UnknownBlob {}), "No such blob"),
             ("ScanRunning", http.status_of(ScanRunning {}), "The source has a running scan"),
         ]
         for (name, status, description) in failures {
@@ -74,8 +75,9 @@ priv fn content(type_name: str) -> Map<str, Media> {
     let is_list = type_name.starts_with("Vec<")
     let item = if is_list { type_name[4..type_name.len() - 1].clone() } else { type_name.clone() }
     let reference = "{\"$$ref\":\"#/components/schemas/$item\"}"
-    let schema = if type_name == "Value" { "{}" } else if is_list { "{\"type\":\"array\",\"items\":$reference}" } else { reference }
+    let is_bytes = type_name == "Vec<u8>"
+    let schema = if type_name == "Value" || is_bytes { "{}" } else if is_list { "{\"type\":\"array\",\"items\":$reference}" } else { reference }
     let media: Map<str, Media> = Map.new()
-    media.insert("application/json", Media { schema: std.json.Value.parse(schema) ?? .Null })
+    media.insert(if is_bytes { "application/octet-stream" } else { "application/json" }, Media { schema: std.json.Value.parse(schema) ?? .Null })
     media
 }

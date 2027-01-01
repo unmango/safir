@@ -17,12 +17,20 @@ One walk of a whole source, started on demand. A scan starts, then completes or 
 _Avoid_: sync, import, index, refresh
 
 **Observation**:
-A fact a scan saw in a source: a file seen, changed or gone. Every stored event about a file is an observation.
+A fact a scan saw in a source: a file seen, changed, read again or gone. Every stored event about a file is an observation.
 _Avoid_: change, update, mutation
 
 **Tag**:
 A text field embedded in a music file. Safir stores every tag it reads, and names seven for the library: artist, album artist, album, title, track number, disc number, year. v0.1.0 reads tags from FLAC and MP3 files. Safir records other files without tags.
 _Avoid_: metadata (when you mean embedded fields), label
+
+**Embedded**:
+What a music file holds besides its tags: audio details such as sample rate and length, pictures such as cover art, and blocks. A block is metadata kept as the file has it.
+_Avoid_: properties, artwork (when you mean every picture)
+
+**Blob**:
+The bytes of a picture or a block, named by their SHA-256. A stored event names a blob instead of holding it. See ADR 0005.
+_Avoid_: attachment, asset
 
 **Library**:
 The view of every file's tags as artists, albums and tracks. Safir rebuilds it from stored events, so it holds nothing of its own.

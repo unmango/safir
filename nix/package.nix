@@ -1,12 +1,10 @@
 {
   lib,
+  awslc,
   blood,
-  bloodClang,
   cacert,
-  fetchurl,
   fetchYarnDeps,
   git,
-  llvm,
   makeBinaryWrapper,
   nodejs_26,
   runCommand,
@@ -25,30 +23,9 @@ let
     ];
   };
 
-  # Keep in step with the archives in Blood's pkg/crypto/awslc/package.blood.
-  awslcArchives = {
-    x86_64-linux = {
-      name = "linux-x64";
-      sha256 = "eca8d3abe9fdde789e2a13c6585b7289cbd0a63378c9756216a3efc41cf80597";
-    };
-    aarch64-linux = {
-      name = "linux-arm64";
-      sha256 = "8d3902b923943a9a4cf76be7bf098371cb8715a414f749769859d94f01a56699";
-    };
-  };
-  awslc = awslcArchives.${stdenv.hostPlatform.system};
-  # Lays the archive out as blood's package cache does.
   addAwslc = ''
     export HOME=$TMPDIR BLOOD_PKG_CACHE=$TMPDIR/pkgs
-    native=$BLOOD_PKG_CACHE/native/${awslc.sha256}
-    mkdir -p $native
-    tar -xzf ${
-      fetchurl {
-        url = "https://github.com/anomalyco/awslc/releases/download/v5.19.0-1/awslc-5.19.0-1-${awslc.name}.tar.gz";
-        inherit (awslc) sha256;
-      }
-    } -C $native --strip-components=1
-    printf %s ${awslc.sha256} > $native/.archive-sha256
+    ${awslc.shellHook}
   '';
 
   bloodDeps = stdenvNoCC.mkDerivation {
@@ -78,11 +55,9 @@ let
     inherit src;
     nativeBuildInputs = [
       blood
-      bloodClang
       git
     ];
     env = {
-      BLOOD_LIBLLVM = "${llvm.lib}/lib/libLLVM.so";
       # Blood targets AVX2 by default, which older cluster nodes lack.
       BLOOD_CPU = "generic";
     };

@@ -5,15 +5,15 @@
 }:
 let
   # Keep in step with `toolchain` in package.blood.
-  version = "0.0.28";
+  version = "0.0.30";
   archives = {
     x86_64-linux = {
       name = "linux-x86_64";
-      sha256 = "6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b";
+      sha256 = "634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab";
     };
     aarch64-linux = {
       name = "linux-arm64";
-      sha256 = "657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce";
+      sha256 = "db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387";
     };
   };
   archive = archives.${stdenvNoCC.hostPlatform.system};

@@ -27,6 +27,8 @@ Safir has no accounts, so put your own access control in front of it before you 
 To keep the connection string out of Helm's values, set `database.existingSecret` to a Secret that holds it under the key `url`.
 `database.existingSecretKey` picks another key.
 
+Back up the whole database: the cover art in it can't be rebuilt from stored events.
+
 To give Safir music to scan, list volumes under `media` in a values file:
 
 ```yaml

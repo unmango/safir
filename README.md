@@ -2,14 +2,15 @@
 
 A cloud-native media management suite that meets you where you're at.
 
-Safir is being rebooted.
-`CONTEXT.md` holds the language, and `docs/adr/` holds the decisions behind v0.1.0.
-The pre-reboot code is in this repository's history, at commit `46793c5` and on the `v2-*` branches.
+Point Safir at the directories that hold your music, and it builds a library you can browse by artist, album and track.
+It only reads your files: it never moves, renames or retags them.
 
-## v0.1.0
+- Reads tags from FLAC and MP3 files, and lists files without readable tags as unsorted, so nothing is hidden.
+- Scans a source when you ask, and picks up new, changed and removed files.
+- Joins an album split across sources.
+- Serves everything the web UI does over an HTTP API, described at `/api/openapi.json`.
 
-Add a source, scan it, and browse the music it holds by artist, album and track.
-Safir only reads from a source.
+Safir doesn't play music, show cover art or scan on a schedule yet.
 
 ## Install
 
@@ -51,3 +52,11 @@ If Postgres offers TLS with a certificate no public authority signed, add `?sslm
 
 Run `nix develop`, then `make run`, and open http://localhost:8080.
 `AGENTS.md` lists the other commands.
+`CONTEXT.md` defines the project's terms, and `docs/adr/` records its decisions.
+
+Safir was rewritten from scratch for 0.1.0.
+The earlier code is at the `legacy` tag and on the `v2-*` branches.
+
+## License
+
+[GPL-3.0](COPYING)

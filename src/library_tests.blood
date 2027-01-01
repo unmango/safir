@@ -43,12 +43,14 @@ test "the library groups tagged files into artists, albums and tracks, and lists
                 let worker = fork { provide { sql.pg.Pooled(pool) } { run_scans(scans) } }
                 defer worker.cancel()
                 let _ = sources.scan(first)?
-                assert scanned(sources)?.scan_status is .Completed
+                let _ = scanned(sources)?
+                assert sources.list()?.any({ source => source.id == first && source.scan_status is .Completed })
                 disk.with_mutex { mut files =>
                     files = .Some([flac("e.flac", ["ARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Three", "TRACKNUMBER=3", "DATE=1993-07-05"])])
                 }
                 let _ = sources.scan(second)?
-                assert scanned(sources)?.scan_status is .Completed
+                let _ = scanned(sources)?
+                assert sources.list()?.any({ source => source.id == second && source.scan_status is .Completed })
             }
 
             for rebuilt in [false, true] {

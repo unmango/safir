@@ -1,0 +1,161 @@
+namespace safir
+
+// `pg` rejects messages over 64 MiB, and an ID3 frame can hold 256 MiB.
+priv const MAX_FRAME_BYTES: u64 = 16777216
+
+/// `None` leaves the file for a later Safir to read again.
+priv fn id3_contents(bytes: [u8]) -> Option<Contents> {
+    let contents = Contents { tags: .None, embedded: .None, blobs: [] }
+    let embedded = Embedded { audio: .None, pictures: [], blocks: [] }
+    let file = std.bytes.Reader.new(bytes)
+    if bytes.starts_with(b"ID3") {
+        contents.tags = id3_tags(read_frames(bytes, mut embedded, mut contents.blobs)?)
+    } else if file.u16_be()? < 0xffe0 { return .None }
+    if bytes.len() >= 128 && bytes[bytes.len() - 128..].starts_with(b"TAG") {
+        keep_block("ID3v1", bytes[bytes.len() - 128..], mut embedded, mut contents.blobs)
+    }
+    contents.embedded = .Some(embedded)
+    .Some(contents)
+}
+
+priv fn id3_tags(frames: Map<str, Vec<str>>) -> Option<Tags> {
+    if frames.is_empty() { return .None }
+    .Some(Tags {
+        artist: first(frames, ["TPE1"]),
+        album_artist: first(frames, ["TPE2"]),
+        album: first(frames, ["TALB"]),
+        title: first(frames, ["TIT2"]),
+        track_number: first(frames, ["TRCK"]),
+        disc_number: first(frames, ["TPOS"]),
+        year: year(first(frames, ["TDRC", "TYER"])),
+        all: frames.clone(),
+    })
+}
+
+priv fn read_frames(bytes: [u8], mut embedded: Embedded, mut blobs: Vec<Blob>) -> Option<Map<str, Vec<str>>> {
+    let file = std.bytes.Reader.new(bytes)
+    file.skip(3)?
+    let version = file.u8()?
+    if version != 3 && version != 4 { return .None }
+    file.skip(1)?
+    let flags = file.u8()?
+    let body = file.take(syncsafe(file.u32_be()?)?)?
+    let unsynchronised = flags & 0x80 != 0
+    // Version 2.4 frame sizes count the bytes unsynchronisation added.
+    let all = if version == 3 && unsynchronised { resynchronised(body) } else { body.to_vec() }
+    let reader = std.bytes.Reader.new(all)
+    if flags & 0x40 != 0 {
+        let peek = reader
+        let size = peek.u32_be()?
+        reader.skip(if version == 4 { syncsafe(size)? } else { size.to_u64() + 4 })?
+    }
+    let texts: Map<str, Vec<str>> = Map.new()
+    let budget = MAX_TAG_BYTES
+    while reader.remaining() >= 10 && reader.peek_u8() != .Some(0) {
+        let start = reader.pos()
+        let id = reader.take(4)?
+        let size = reader.u32_be()?
+        let frame_flags = reader.u16_be()?
+        let data = reader.take(if version == 4 { syncsafe(size)? } else { size.to_u64() })?
+        if data.len() > MAX_FRAME_BYTES { continue }
+        if frame_content(data, version, frame_flags, unsynchronised) is .Some(content) {
+            if id[0] == 'T' && content.len() <= budget && id3_text(content) is .Some(values) {
+                budget -= content.len()
+                let (name, from) = if id == b"TXXX" { ("TXXX:${std.text.upper(values[0])}", 1u64) } else { (storable(id), 0u64) }
+                for value in values[from..] { if !value.is_empty() { add_value(mut texts, name, value) } }
+                continue
+            }
+            if id == b"APIC" && id3_picture(content) is .Some((picture, blob)) && content.len() - picture.size <= budget {
+                budget -= content.len() - picture.size
+                embedded.pictures.push(picture)
+                blobs.push(blob)
+                continue
+            }
+        }
+        // The header says how to read the rest.
+        keep_block("ID3v2.$version ${storable(id)}", all[start..reader.pos()], mut embedded, mut blobs)
+    }
+    .Some(texts)
+}
+
+priv fn keep_block(kind: str, bytes: [u8], mut embedded: Embedded, mut blobs: Vec<Blob>) {
+    let blob = Blob.of(bytes)
+    embedded.blocks.push(Block { kind: kind.clone(), size: bytes.len(), sha256: blob.sha256.clone() })
+    blobs.push(blob)
+}
+
+/// `None` for a compressed or encrypted frame.
+priv fn frame_content(data: [u8], version: u8, flags: u16, unsynchronised: bool) -> Option<Vec<u8>> {
+    let (unreadable, grouped, has_length) = if version == 4 { (0x0cu16, 0x40u16, 0x01u16) } else { (0xc0u16, 0x20u16, 0u16) }
+    if flags & unreadable != 0 { return .None }
+    let content = if version == 4 && (unsynchronised || flags & 0x02 != 0) { resynchronised(data) } else { data.to_vec() }
+    let reader = std.bytes.Reader.new(content)
+    if flags & grouped != 0 { reader.skip(1)? }
+    if flags & has_length != 0 { reader.skip(4)? }
+    .Some(reader.take(reader.remaining())?.to_vec())
+}
+
+priv fn id3_text(content: [u8]) -> Option<Vec<str>> {
+    let reader = std.bytes.Reader.new(content)
+    let encoding = reader.u8()?
+    .Some(decoded(encoding, reader.take(reader.remaining())?)?.split("\0"))
+}
+
+priv fn id3_picture(content: [u8]) -> Option<(Picture, Blob)> {
+    let reader = std.bytes.Reader.new(content)
+    let encoding = reader.u8()?
+    let mime = latin1(until_nul(mut reader, 1)?)
+    let kind = reader.u8()?.to_u32()
+    let description = decoded(encoding, until_nul(mut reader, if encoding == 1 || encoding == 2 { 2 } else { 1 })?)?
+    let image = reader.take(reader.remaining())?
+    let blob = Blob.of(image)
+    .Some((Picture { kind, mime, description, width: 0, height: 0, depth: 0, colors: 0, size: image.len(), sha256: blob.sha256.clone() }, blob))
+}
+
+priv fn until_nul(mut reader: std.bytes.Reader, width: u64) -> Option<Vec<u8>> {
+    let peek = reader
+    let rest = peek.take(peek.remaining())?
+    let end = 0u64
+    while end + width <= rest.len() && (rest[end] != 0 || rest[end + width - 1] != 0) { end += width }
+    let text = reader.take(end)?.to_vec()
+    reader.skip(width)?
+    .Some(text)
+}
+
+priv fn decoded(encoding: u8, bytes: [u8]) -> Option<str> {
+    let text = match encoding {
+        0 => latin1(bytes),
+        1 | 2 => utf16(bytes, encoding == 2 || bytes.starts_with(b"\xfe\xff")),
+        3 => std.text.from_utf8_lossy(bytes),
+        _ => return .None,
+    }
+    // Every value can start with its own byte order mark.
+    .Some(text.replace("\u{FEFF}", ""))
+}
+
+priv fn latin1(bytes: [u8]) -> str {
+    let text = ""
+    for byte in bytes { text.push_scalar(byte.to_u32()) }
+    text
+}
+
+priv fn utf16(bytes: [u8], big_endian: bool) -> str {
+    let rest = std.bytes.Reader.new(bytes)
+    let units: Vec<u16> = []
+    while (if big_endian { rest.u16_be() } else { rest.u16_le() }) is .Some(unit) { units.push(unit) }
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
+priv fn syncsafe(size: u32) -> Option<u64> {
+    if size & 0x8080_8080 != 0 { return .None }
+    .Some(((size & 0x7f) | (size >> 1 & 0x3f80) | (size >> 2 & 0x1f_c000) | (size >> 3 & 0xfe0_0000)).to_u64())
+}
+
+priv fn resynchronised(bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() {
+        if i > 0 && bytes[i] == 0 && bytes[i - 1] == 0xff { continue }
+        out.push(bytes[i])
+    }
+    out
+}

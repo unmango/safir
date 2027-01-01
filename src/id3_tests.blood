@@ -1,0 +1,125 @@
+namespace safir
+
+priv fn id3(version: u8, flags: u8, body: [u8]) -> Vec<u8> {
+    let file: Vec<u8> = std.bytes.of_str("ID3")
+    file.push_bytes([version, 0, flags, 0, 0, 0, body.len().to_u8()])
+    file.push_bytes(body)
+    file.push_bytes(b"\xff\xfb\x90\x00")
+    file
+}
+
+priv fn only(name: str, value: str) -> Option<Map<str, Vec<str>>> { .Some(map_of([(name.clone(), [value.clone()])])) }
+
+test "a scan records the tags of MP3 files, and every MP3 file it can't read without tags" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_id3"))?
+        defer pool.close()
+        let scans = std.sync.Channel.unbounded<Source>()
+        defer scans.release()
+        let v3 = std.sys.Fs.read("src/tagged-v2.3.mp3")?
+        let v4 = std.sys.Fs.read("src/tagged-v2.4.mp3")?
+        let id3v1 = v3[std.bytes.find(v3, 0, v3.len(), b"\xff\xf3")..].to_vec()
+        let too_long: Vec<u8> = std.bytes.of_str("ID3")
+        // A frame of 1 MiB and one byte.
+        too_long.push_bytes(b"\x03\0\0\0\x40\0\x0bTIT2\0\x10\0\x01\0\0\0")
+        too_long.push_bytes(std.bytes.of_str("a".repeat(MAX_TAG_BYTES)))
+        let title = b"TIT2\0\0\0\x05\0\0\0Song"
+        let files: Vec<(str, Vec<u8>, Option<Map<str, Vec<str>>>)> = [
+            ("big-endian", id3(3, 0, b"TIT2\0\0\0\x07\0\0\x01\xfe\xff\0S\0o"), only("TIT2", "So")),
+            ("compressed", id3(3, 0, b"TALB\0\0\0\x05\0\x80\0\0\0\0\x01TIT2\0\0\0\x05\0\0\0Song"), only("TIT2", "Song")),
+            ("encrypted", id3(4, 0, b"TALB\0\0\0\x05\0\x04\0\0\0\0\x01TIT2\0\0\0\x05\0\0\0Song"), only("TIT2", "Song")),
+            ("extended-v2.3", id3(3, 0x40, b"\0\0\0\x06\0\0\0\0\0\0TIT2\0\0\0\x05\0\0\0Song"), only("TIT2", "Song")),
+            ("extended-v2.4", id3(4, 0x40, b"\0\0\0\x06\x01\0TIT2\0\0\0\x05\0\0\0Song"), only("TIT2", "Song")),
+            ("grouped-v2.3", id3(3, 0, b"TIT2\0\0\0\x06\0\x20\x07\0Song"), only("TIT2", "Song")),
+            ("grouped-v2.4", id3(4, 0, b"TIT2\0\0\0\x0a\0\x41\x07\0\0\0\x05\0Song"), only("TIT2", "Song")),
+            ("id3v1-only", id3v1, .None),
+            ("no-byte-order", id3(3, 0, b"TIT2\0\0\0\x05\0\0\x01S\0o\0"), only("TIT2", "So")),
+            ("no-text", id3(3, 0, b"TIT2\0\0\0\x01\0\0\0"), .None),
+            ("other", std.bytes.of_str("\u{1}\u{2}"), .None),
+            ("overrun", id3(3, 0, b"TALB\0\0\0\x02\0\0\0ATIT2\0\0\0\x7f\0\0\0Song"), .None),
+            ("size", id3(4, 0, b"TIT2\0\0\0\x85\0\0\0Song"), .None),
+            ("surrogate", id3(4, 0, b"TIT2\0\0\0\x07\0\0\x02\0S\xd8\x3c\xdf\xb5"), only("TIT2", "S\u{1F3B5}")),
+            ("too-long", too_long, .None),
+            ("truncated", v3[..100].to_vec(), .None),
+            ("unknown-encoding", id3(4, 0, b"TIT2\0\0\0\x05\0\0\x09Song"), .None),
+            ("unsynchronised-frame", id3(4, 0, b"TIT2\0\0\0\x08\0\x02\x01\xff\0\xfeS\0o\0"), only("TIT2", "So")),
+            ("unsynchronised-v2.3", id3(3, 0x80, b"TIT2\0\0\0\x07\0\0\x01\xff\0\xfeS\0o\0"), only("TIT2", "So")),
+            ("unsynchronised-v2.4", id3(4, 0x80, b"TIT2\0\0\0\x08\0\0\x01\xff\0\xfeS\0o\0"), only("TIT2", "So")),
+            ("v2.2", id3(2, 0, title), .None),
+        ]
+        let memory = [memory_file("${file.0}.mp3", file.1, .None) for file in files]
+        memory.push(memory_file("with-tags-v2.3.MP3", v3, .None))
+        memory.push(memory_file("with-tags-v2.4.mp3", v4, .None))
+        let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some(memory))
+        defer disk.release_mutex()
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_id3")?
+            let sources = Sources.Http.Client { base: "http://local/api/sources" }
+            let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
+            scope {
+                let worker = fork { provide { sql.pg.Pooled(pool) } { run_scans(scans) } }
+                defer worker.cancel()
+                let _ = sources.scan(id)?
+                assert scanned(sources)?.scan_status is .Completed
+                let tags = Tags {
+                    artist: .Some("Björk"),
+                    album_artist: .Some("Björk & Guests"),
+                    album: .Some("Début"),
+                    title: .Some("Human Behaviour"),
+                    track_number: .Some("1/11"),
+                    disc_number: .Some("1"),
+                    year: .Some("1993"),
+                    all: map_of([
+                        ("TPE1", ["Björk", "Nellee Hooper"]),
+                        ("TPE2", ["Björk & Guests"]),
+                        ("TALB", ["Début"]),
+                        ("TIT2", ["Human Behaviour"]),
+                        ("TRCK", ["1/11"]),
+                        ("TPOS", ["1"]),
+                        ("TYER", ["1993"]),
+                        ("TCON", ["Electronic"]),
+                        ("TXXX:CATALOG ID", ["TPLP 31"]),
+                    ]),
+                }
+                let dated = tags.clone()
+                let _ = dated.all.remove("TYER")
+                dated.all.insert("TDRC", ["1993-07-05"])
+                let found = sources.files(id)?
+                assert found[files.len()].tags == .Some(tags)
+                assert found[files.len() + 1].tags == .Some(dated)
+                let image = b"\x89PNG TIT2"
+                let cover = Picture {
+                    kind: 3, mime: "image/png", description: "T", width: 0, height: 0, depth: 0, colors: 0,
+                    size: image.len(), sha256: std.enc.hex_32(std.crypto.sha256(image)),
+                }
+                let blobs = Blobs.Http.Client { base: "http://local/api/blobs" }
+                assert blobs.bytes(cover.sha256)? == image.to_vec()
+                assert found[files.len()].embedded.clone().map({ move e => e.pictures }) == .Some([cover.clone()])
+                assert found[files.len() + 1].embedded.clone().map({ move e => e.pictures }) == .Some([cover])
+                let kinds: Vec<(str, str)> = []
+                for file in found {
+                    let embedded = file.embedded.clone() ?? continue
+                    for block in embedded.blocks { kinds.push((file.path.clone(), block.kind.clone())) }
+                }
+                assert kinds == [
+                    ("compressed.mp3", "ID3v2.3 TALB"),
+                    ("encrypted.mp3", "ID3v2.4 TALB"),
+                    ("id3v1-only.mp3", "ID3v1"),
+                    ("too-long.mp3", "ID3v2.3 TIT2"),
+                    ("unknown-encoding.mp3", "ID3v2.4 TIT2"),
+                    ("with-tags-v2.3.MP3", "ID3v2.3 COMM"),
+                    ("with-tags-v2.3.MP3", "ID3v1"),
+                    ("with-tags-v2.4.mp3", "ID3v2.4 COMM"),
+                ]
+                assert [file.path.clone() for file in found if file.embedded is .None]
+                    == ["other.mp3", "overrun.mp3", "size.mp3", "truncated.mp3", "v2.2.mp3"]
+                let position = last_position()?
+                let _ = sources.scan(id)?
+                assert scanned(sources)?.scan_status is .Completed
+                assert last_position()? == position + 2
+                assert [(file.path.clone(), file.tags.clone().map({ move t => t.all })) for file in found[..files.len()]]
+                    == [("${file.0}.mp3", file.2.clone()) for file in files]
+            }
+        }
+    }
+}

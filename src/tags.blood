@@ -11,6 +11,7 @@ pub struct Tags {
     @std.Json(omit_empty: true) pub disc_number: Option<str>,
     @std.Json(omit_empty: true) pub year: Option<str>,
     /// Every value in the file's order, by upper-case name.
+    /// An MP3 file's names are its frame ids, such as `TPE1`, and `TXXX:` with the description for a custom tag.
     @std.Json(omit_empty: true) pub all: Map<str, Vec<str>>,
 }
 
@@ -62,7 +63,7 @@ pub struct Picture {
 /// Metadata kept as the file has it, so a later Safir can read more from it without the file.
 @derive(std.Json, std.JsonSchema, Eq, Show)
 pub struct Block {
-    /// The block type number in a FLAC file.
+    /// The block type number in a FLAC file, or in an MP3 file `ID3v1` or a version and frame id such as `ID3v2.3 COMM`.
     pub kind: str,
     pub size: u64,
     /// Names the blob that holds the block.
@@ -84,41 +85,49 @@ pub shareable service TagReader {
     fn contents(bytes: [u8]) -> Contents
 }
 
-pub layer FlacTags: TagReader {
-    fn reads(path: str) -> bool { std.text.lower(path).ends_with(".flac") }
+pub layer EmbeddedTags: TagReader {
+    fn reads(path: str) -> bool {
+        let name = std.text.lower(path)
+        name.ends_with(".flac") || name.ends_with(".mp3")
+    }
 
     fn contents(bytes: [u8]) -> Contents {
-        let contents = Contents { tags: .None, embedded: .None, blobs: [] }
-        let embedded = Embedded { audio: .None, pictures: [], blocks: [] }
-        let budget = MAX_TAG_BYTES
-        let reader = std.bytes.Reader.new(bytes)
-        let last = reader.take(4) != .Some(b"fLaC")
-        while !last {
-            let header = reader.u32_be() ?? break
-            last = header >> 31 == 1
-            let block = reader.take((header & 0xff_ffff).to_u64()) ?? break
-            let kind = (header >> 24) & 0x7f
-            match kind {
-                0 => { embedded.audio = stream_info(block) }
-                // Padding and the seek table.
-                1 | 3 => continue,
-                _ => {
-                    if kind == 4 && contents.tags is .None { contents.tags = flac_tags(block) }
-                    if kind == 6 && picture(block) is .Some((picture, blob)) && block.len() - picture.size <= budget {
-                        budget -= block.len() - picture.size
-                        embedded.pictures.push(picture)
-                        contents.blobs.push(blob)
-                        continue
-                    }
-                    let blob = Blob.of(block)
-                    embedded.blocks.push(Block { kind: "$kind", size: block.len(), sha256: blob.sha256.clone() })
+        if bytes.starts_with(b"fLaC") { return flac_contents(bytes) }
+        id3_contents(bytes) ?? Contents { tags: .None, embedded: .None, blobs: [] }
+    }
+}
+
+priv fn flac_contents(bytes: [u8]) -> Contents {
+    let contents = Contents { tags: .None, embedded: .None, blobs: [] }
+    let embedded = Embedded { audio: .None, pictures: [], blocks: [] }
+    let budget = MAX_TAG_BYTES
+    let reader = std.bytes.Reader.new(bytes)
+    let last = reader.take(4) != .Some(b"fLaC")
+    while !last {
+        let header = reader.u32_be() ?? break
+        last = header >> 31 == 1
+        let block = reader.take((header & 0xff_ffff).to_u64()) ?? break
+        let kind = (header >> 24) & 0x7f
+        match kind {
+            0 => { embedded.audio = stream_info(block) }
+            // Padding and the seek table.
+            1 | 3 => continue,
+            _ => {
+                if kind == 4 && contents.tags is .None { contents.tags = flac_tags(block) }
+                if kind == 6 && picture(block) is .Some((picture, blob)) && block.len() - picture.size <= budget {
+                    budget -= block.len() - picture.size
+                    embedded.pictures.push(picture)
                     contents.blobs.push(blob)
+                    continue
                 }
+                let blob = Blob.of(block)
+                embedded.blocks.push(Block { kind: "$kind", size: block.len(), sha256: blob.sha256.clone() })
+                contents.blobs.push(blob)
             }
         }
-        if embedded.audio.is_some() { contents.embedded = .Some(embedded) }
-        contents
     }
+    if embedded.audio.is_some() { contents.embedded = .Some(embedded) }
+    contents
 }
 
 priv fn stream_info(block: [u8]) -> Option<Audio> {
@@ -176,12 +185,15 @@ priv fn vorbis_comments(block: std.bytes.Reader) -> Option<Map<str, Vec<str>>> {
         let pair = comment.split_once("=") ?? continue
         if pair.after.is_empty() { continue }
         budget -= bytes.len()
-        let name = std.text.upper(pair.before)
-        let values = comments.remove(name) ?? []
-        values.push(pair.after.clone())
-        comments.insert(name, values)
+        add_value(mut comments, std.text.upper(pair.before), pair.after)
     }
     .Some(comments)
+}
+
+priv fn add_value(mut all: Map<str, Vec<str>>, name: str, value: str) {
+    let values = all.remove(name) ?? []
+    values.push(value.clone())
+    all.insert(name.clone(), values)
 }
 
 priv fn first(comments: Map<str, Vec<str>>, names: Vec<str>) -> Option<str> {

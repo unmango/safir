@@ -33,7 +33,7 @@ priv fn record_files(source: Source) -> Vec<StoredEvent>
 {
     let unseen: Map<str, File> = Map.new()
     // Tags can be large, and a scan never compares them.
-    for file in sql"SELECT id, path, size, modified, NULL::text AS tags FROM files WHERE source = ${source.id}".query_as<File>()? {
+    for file in sql"SELECT id, path, size, modified, NULL::text AS tags, embedded::text FROM files WHERE source = ${source.id}".query_as<File>()? {
         unseen.insert(file.path.clone(), file.clone())
     }
     let observed: Vec<StoredEvent> = []
@@ -44,7 +44,10 @@ priv fn record_files(source: Source) -> Vec<StoredEvent>
         if std.tasks.scope_cancelled() { fail std.sys.io(.Other { code: std.os.ECANCELED }, source.path) }
         let (path, size, modified) = (file.path.clone(), file.size, std.time.format_rfc3339(file.modified))
         let known = unseen.remove(path)
-        if known is .Some(file) && file.size == size && file.modified == modified { continue }
+        let unchanged = known is .Some(file) && file.size == size && file.modified == modified
+        // An older Safir may have left out what this one keeps.
+        let is_complete = !TagReader.reads(path) || (known is .Some(file) && file.embedded.is_some())
+        if unchanged && is_complete { continue }
         let bytes: Vec<u8> = if TagReader.reads(path) {
             fail_if_removed(source.id)?
             SourceFiles.read(source.path, path) catch {
@@ -56,10 +59,14 @@ priv fn record_files(source: Source) -> Vec<StoredEvent>
                 }
             }
         } else { [] }
-        let tags = TagReader.tags(bytes)
+        let contents = TagReader.contents(bytes)
+        if unchanged && contents.embedded is .None { continue }
+        save_blobs(contents.blobs)?
+        let (tags, embedded) = (contents.tags.clone(), contents.embedded.clone())
         observed.push(match known {
-            .Some(file) => .FileChanged { id: file.id.clone(), source: source.id.clone(), path, size, modified, tags }
-            .None => .FileSeen { id: file_id(source.id, path)?, source: source.id.clone(), path, size, modified, tags }
+            .Some(file) if unchanged => .FileRead { id: file.id.clone(), source: source.id.clone(), path, tags, embedded }
+            .Some(file) => .FileChanged { id: file.id.clone(), source: source.id.clone(), path, size, modified, tags, embedded }
+            .None => .FileSeen { id: file_id(source.id, path)?, source: source.id.clone(), path, size, modified, tags, embedded }
         })
         if observed.len() == OBSERVED_BATCH { append(std.mem.take(mut observed), .Some(removal_of(source.id)))? }
     }

@@ -57,7 +57,7 @@ test "a scan records every file in the source" {
         defer scans.release()
         let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([music("b.flac", "four"), music("a/a.mp3", "")]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_scans")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let added = sources.add(NewSource { name: "Memory", path: "/memory" })?
@@ -107,7 +107,7 @@ test "a later scan records only what changed" {
             music("grown.flac", "four"), music("moved.flac", "four"), music("same.flac", "four"), music("touched.flac", "four"),
         ]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_rescans")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
@@ -131,10 +131,10 @@ test "a later scan records only what changed" {
                 let files = sources.files(id)?
                 let (old, new) = ("1970-01-01T00:00:01.5Z", "1970-01-01T00:00:02.5Z")
                 assert files == [
-                    File { id: file_id(id, "a/moved.flac")?, path: "a/moved.flac", size: 4, modified: old.clone(), tags: .None },
-                    File { id: file_id(id, "grown.flac")?, path: "grown.flac", size: 5, modified: old.clone(), tags: .None },
-                    File { id: file_id(id, "same.flac")?, path: "same.flac", size: 4, modified: old.clone(), tags: .None },
-                    File { id: file_id(id, "touched.flac")?, path: "touched.flac", size: 4, modified: new.clone(), tags: .None },
+                    File { id: file_id(id, "a/moved.flac")?, path: "a/moved.flac", size: 4, modified: old.clone(), tags: .None, embedded: .None },
+                    File { id: file_id(id, "grown.flac")?, path: "grown.flac", size: 5, modified: old.clone(), tags: .None, embedded: .None },
+                    File { id: file_id(id, "same.flac")?, path: "same.flac", size: 4, modified: old.clone(), tags: .None, embedded: .None },
+                    File { id: file_id(id, "touched.flac")?, path: "touched.flac", size: 4, modified: new.clone(), tags: .None, embedded: .None },
                 ]
                 assert last_position()? == before + 6
 
@@ -172,7 +172,7 @@ test "a scan records the tags of FLAC files, and every other file without tags" 
             memory_file("truncated.flac", flac[..100].to_vec(), .None),
         ]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_tags")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
@@ -220,6 +220,74 @@ test "a scan records the tags of FLAC files, and every other file without tags" 
     }
 }
 
+priv fn flac_block(kind: u32, block: [u8]) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bytes.push_u32_be((kind << 24) | block.len().to_u32())
+    bytes.push_bytes(block)
+    bytes
+}
+
+test "a scan keeps a FLAC file's cover art, audio details and every other block" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_embedded"))?
+        defer pool.close()
+        let scans = std.sync.Channel.unbounded<Source>()
+        defer scans.release()
+        let tagged = std.sys.Fs.read("src/tagged.flac")?
+        let image = b"\xff\xd8\0image"
+        let cover: Vec<u8> = []
+        cover.push_u32_be(3)
+        for text in ["image/jpeg", "Front"] { cover.push_u32_be(text.len().to_u32()); cover.push_bytes(std.bytes.of_str(text)) }
+        for field in [600u32, 500, 24, 0, image.len().to_u32()] { cover.push_u32_be(field) }
+        cover.push_bytes(image)
+        // The signature and the stream info come first.
+        let flac = tagged[..42].to_vec()
+        for block in [flac_block(6, cover), flac_block(1, b"\0\0"), flac_block(6, b"damaged"), flac_block(2, b"app data")] { flac.push_bytes(block) }
+        flac.push_bytes(tagged[42..])
+        let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([memory_file("a.flac", flac, .None), memory_file("b.flac", flac, .None)]))
+        defer disk.release_mutex()
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_embedded")?
+            let sources = Sources.Http.Client { base: "http://local/api/sources" }
+            let blobs = Blobs.Http.Client { base: "http://local/api/blobs" }
+            let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
+            scope {
+                let worker = fork { provide { sql.pg.Pooled(pool) } { run_scans(scans) } }
+                defer worker.cancel()
+                let _ = sources.scan(id)?
+                assert scanned(sources)?.scan_status is .Completed
+                let files = sources.files(id)?
+                let .Some(embedded) = files[0].embedded.clone() else { assert false; return }
+                assert files[1].embedded == .Some(embedded.clone()) && files[0].tags.is_some()
+                assert embedded.audio == .Some(Audio {
+                    sample_rate: 44100, channels: 1, bits_per_sample: 16, samples: 441, md5: .Some("e5f8288470cf8bd14097505081e6341f"),
+                })
+                assert embedded.pictures == [Picture {
+                    kind: 3, mime: "image/jpeg", description: "Front", width: 600, height: 500, depth: 24, colors: 0,
+                    size: image.len(), sha256: std.enc.hex_32(std.crypto.sha256(image)),
+                }]
+                assert blobs.bytes(embedded.pictures[0].sha256)? == image.to_vec()
+                assert [block.kind.clone() for block in embedded.blocks] == ["6", "2", "4"]
+                assert blobs.bytes(embedded.blocks[1].sha256)? == b"app data".to_vec()
+                assert http.call(.Get, "/api/blobs/missing").status == 404
+
+                // What a Safir before this one stored.
+                let old = files[0].clone()
+                append([.FileChanged { id: old.id, source: id.clone(), path: old.path, size: old.size, modified: old.modified, tags: .None, embedded: .None }], .None)?
+                let before = last_position()?
+                for _ in 0..2 {
+                    let _ = sources.scan(id)?
+                    assert scanned(sources)?.scan_status is .Completed
+                    assert sources.files(id)? == files
+                }
+                assert last_position()? == before + 5
+                rebuild_views()?
+                assert sources.files(id)? == files
+            }
+        }
+    }
+}
+
 test "a source runs one scan at a time, and a restart fails the one it interrupts" {
     provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let pool = sql.pg.Pool.open_url(store_url("test_one_scan"))?
@@ -227,7 +295,7 @@ test "a source runs one scan at a time, and a restart fails the one it interrupt
         // Nothing takes a scan from here, so the first one keeps running.
         let scans = std.sync.Channel.unbounded<Source>()
         defer scans.release()
-        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_one_scan")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Music", path: "/tmp" })?.id
@@ -283,7 +351,7 @@ test "removing a source stops its scan from reading more files" {
         defer reading.release()
         let resume = std.sync.Channel.unbounded<bool>()
         defer resume.release()
-        provide { sql.pg.Pooled(pool), SlowFiles(reading, resume), FlacTags, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), SlowFiles(reading, resume), FlacTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_removal_reading")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Slow", path: "/slow" })?.id
@@ -310,7 +378,7 @@ test "removing a source stops its scan and drops its files, and keeps its stored
         defer scans.release()
         let walking = std.sync.Channel.unbounded<bool>()
         defer walking.release()
-        provide { sql.pg.Pooled(pool), EndlessFiles(walking), FlacTags, Health.Live, Sources.Live(scans), Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), EndlessFiles(walking), FlacTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_removal")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let endless = sources.add(NewSource { name: "Endless", path: "/endless" })?.id

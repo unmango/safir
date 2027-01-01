@@ -1,0 +1,36 @@
+namespace safir
+
+/// Bytes a stored event names by hash. Safir can't rebuild them, so never delete one.
+pub struct Blob { pub sha256: str, pub bytes: Vec<u8> }
+
+pub fn Blob.of(bytes: [u8]) -> Blob { Blob { sha256: std.enc.hex_32(std.crypto.sha256(bytes)), bytes: bytes.to_vec() } }
+
+/// Call this before the append that names the blobs, so no stored event names a missing one.
+pub fn save_blobs(blobs: Vec<Blob>) needs { sql.Db } fails { sql.Error } {
+    for blob in blobs {
+        // An album's tracks mostly share one cover.
+        if sql"SELECT EXISTS (SELECT FROM blobs WHERE sha256 = ${blob.sha256})".scalar<bool>()? { continue }
+        let _ = sql"INSERT INTO blobs (sha256, bytes) VALUES (${blob.sha256}, ${blob.bytes}) ON CONFLICT DO NOTHING".exec()?
+    }
+}
+
+@derive(Copy, Show)
+pub struct UnknownBlob {}
+
+impl http.Status for UnknownBlob {
+    fn status(_e: Self) -> u16 { 404 }
+}
+
+@derive(http.Api)
+pub service Blobs {
+    // Always `application/octet-stream`: a file's own MIME type could make a browser run it.
+    @http.get(path: "/{sha256}")
+    fn bytes(sha256: str) -> Vec<u8> fails { UnknownBlob, Failed }
+}
+
+pub layer Blobs.Live: Blobs needs { sql.Db, std.sys.Stdio } {
+    fn bytes(sha256: str) -> Vec<u8> fails { UnknownBlob, Failed } {
+        let bytes = sql.column<Vec<u8>>(sql"SELECT bytes FROM blobs WHERE sha256 = $sha256") catch { e => fail failed("$e") }
+        bytes.pop() ?? fail UnknownBlob {}
+    }
+}

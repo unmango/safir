@@ -4,6 +4,12 @@
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
 
+    blood = {
+      url = "git+https://gitea.thecluster.io/nix/blood";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-parts.follows = "flake-parts";
+    };
+
     flake-parts = {
       url = "github:hercules-ci/flake-parts";
       inputs.nixpkgs-lib.follows = "nixpkgs";
@@ -34,12 +40,11 @@
           ...
         }:
         let
-          blood = pkgs.callPackage ./nix/blood.nix { };
-          bloodClang = pkgs.callPackage ./nix/clang.nix { };
+          inherit (inputs'.blood.packages) awslc blood;
         in
         {
           packages = {
-            default = pkgs.callPackage ./nix/package.nix { inherit blood bloodClang; };
+            default = pkgs.callPackage ./nix/package.nix { inherit awslc blood; };
 
             image = inputs'.nix2container.packages.nix2container.buildImage {
               name = "ghcr.io/unmango/safir";
@@ -56,7 +61,6 @@
           devShells.default = pkgs.mkShellNoCC {
             packages = [
               blood
-              bloodClang
               pkgs.curl
               pkgs.git
               pkgs.gnumake
@@ -68,8 +72,7 @@
               pkgs.yarn
             ];
 
-            # Otherwise blood loads a libLLVM from /usr, which links another glibc.
-            BLOOD_LIBLLVM = "${pkgs.llvm.lib}/lib/libLLVM.so";
+            inherit (awslc) shellHook;
           };
         };
     };

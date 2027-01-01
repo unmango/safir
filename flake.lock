@@ -1,5 +1,30 @@
 {
   "nodes": {
+    "blood": {
+      "inputs": {
+        "flake-parts": [
+          "flake-parts"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "systems": "systems",
+        "treefmt-nix": "treefmt-nix"
+      },
+      "locked": {
+        "lastModified": 1798791555,
+        "narHash": "sha256-4q3SB1X9dV0NXYe6lUoJwv9ICUQ5dT8GCiISG1zTJk8=",
+        "ref": "refs/heads/main",
+        "rev": "ae2bfbfc73667816d88cdc51b0fed2509f079e0b",
+        "revCount": 3,
+        "type": "git",
+        "url": "https://gitea.thecluster.io/nix/blood"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitea.thecluster.io/nix/blood"
+      }
+    },
     "flake-parts": {
       "inputs": {
         "nixpkgs-lib": [
@@ -58,9 +83,46 @@
     },
     "root": {
       "inputs": {
+        "blood": "blood",
         "flake-parts": "flake-parts",
         "nix2container": "nix2container",
         "nixpkgs": "nixpkgs"
+      }
+    },
+    "systems": {
+      "locked": {
+        "lastModified": 1792385634,
+        "narHash": "sha256-4AMTfwJjLy0Yty7owWLea0Ox0SxXmcgFPdzyJU4/HPI=",
+        "owner": "UnstoppableMango",
+        "repo": "nix-systems",
+        "rev": "c38327a70768643a7b4c943638e3c48dd35a6cc1",
+        "type": "github"
+      },
+      "original": {
+        "owner": "UnstoppableMango",
+        "repo": "nix-systems",
+        "type": "github"
+      }
+    },
+    "treefmt-nix": {
+      "inputs": {
+        "nixpkgs": [
+          "blood",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796678579,
+        "narHash": "sha256-2Q/NnIZQfZPvRPTXRUA0+3CCPJ8MvgqtYmSM3Q+wz0s=",
+        "owner": "numtide",
+        "repo": "treefmt-nix",
+        "rev": "a6b1779a5e91ce6f4533c1dba3317c5f2d71510a",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "treefmt-nix",
+        "type": "github"
       }
     }
   },

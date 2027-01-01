@@ -34,6 +34,10 @@ Then match the AWS-LC archives in `nix/package.nix` to the ones Blood's `pkg/cry
 release-please opens a release pull request from the Conventional Commits on `main`.
 Merging it tags `v<version>` and publishes the image and the chart to ghcr.io.
 
+## Designing the web UI
+
+Read `docs/design.md` before you design or change a page in `web/`.
+
 ## Writing Blood
 
 Blood is pre-1.0 and changes between releases, so learn it from the pinned toolchain, not from memory.

@@ -8,7 +8,7 @@
   git,
   llvm,
   makeBinaryWrapper,
-  nodejs_24,
+  nodejs_26,
   runCommand,
   stdenv,
   stdenvNoCC,
@@ -70,7 +70,7 @@ let
     '';
     dontFixup = true;
     outputHashMode = "recursive";
-    outputHash = "sha256-EptPjWvqkid2DO0s85IQ7pyDEku+ZZ5qyoyvuZe/Rwo=";
+    outputHash = "sha256-zQikkk3xgc0V80h/hhgipOccuQaVhxD4QYqEWFoYCuc=";
   };
 
   server = stdenvNoCC.mkDerivation {
@@ -102,10 +102,10 @@ let
     };
     offlineCache = fetchYarnDeps {
       yarnLock = ../web/yarn.lock;
-      hash = "sha256-y/wHUnZgvVRHlOsWXfdK80HkIl3AzX9nEsrDbkhN0+4=";
+      hash = "sha256-YdUI9aAQIkubHGgxP+MWhFOl/nXatig9WR5x4wjZfUA=";
     };
     nativeBuildInputs = [
-      nodejs_24
+      nodejs_26
       yarnBuildHook
       yarnConfigHook
     ];

@@ -17,5 +17,9 @@
     "@vitejs/plugin-react": "^6.4.0",
     "typescript": "^6.0.3",
     "vite": "^8.4.6"
+  },
+  "resolutions": {
+    "cross-spawn": "^7.1.2",
+    "js-yaml": "^4.3.3"
   }
 }

@@ -11,11 +11,15 @@ pub service Api {
 
     @http.mount(path: "/sources")
     fn sources(mut r: http.At<Sources.Http.Routes>) -> http.Response
+
+    @http.mount(path: "/library")
+    fn library(mut r: http.At<Library.Http.Routes>) -> http.Response
 }
 
-pub layer Api.Live: Api needs { Health, Sources } {
+pub layer Api.Live: Api needs { Health, Sources, Library } {
     fn openapi() -> std.json.Value { std.json.Value.parse(openapi_document()) ?? .Null }
     fn health(mut r: http.At<Health.Http.Routes>) -> http.Response { Health.Http.handle(mut r) }
     fn sources(mut r: http.At<Sources.Http.Routes>) -> http.Response { Sources.Http.handle(mut r) }
+    fn library(mut r: http.At<Library.Http.Routes>) -> http.Response { Library.Http.handle(mut r) }
 }
 

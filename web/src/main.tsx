@@ -1,6 +1,7 @@
 import { type FormEvent, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { deleteApiSourcesById, getApiHealth, getApiSources, postApiSources, postApiSourcesByIdScans, type Source } from './api';
+import { Albums, AlbumTracks, Artists, TrackDetails, UnsortedFiles } from './library';
 
 function Health() {
   const [status, setStatus] = useState('checking');
@@ -112,9 +113,52 @@ function Sources() {
   );
 }
 
+// The server answers 404 for any path that isn't a file, so pages live in the hash.
+function useHash() {
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const update = () => setHash(location.hash);
+    addEventListener('hashchange', update);
+    return () => removeEventListener('hashchange', update);
+  }, []);
+  return hash;
+}
+
+function Page({ hash }: { hash: string }) {
+  const [page, query] = hash.slice(2).split('?');
+  const params = new URLSearchParams(query);
+  const artist = params.get('artist') ?? '';
+  switch (page) {
+    case 'sources':
+      return <Sources />;
+    case 'unsorted':
+      return <UnsortedFiles />;
+    case 'albums':
+      return <Albums artist={artist} />;
+    case 'tracks':
+      return <AlbumTracks artist={artist} album={params.get('album') ?? ''} />;
+    case 'track':
+      return <TrackDetails id={params.get('id') ?? ''} />;
+    default:
+      return <Artists />;
+  }
+}
+
+function App() {
+  const hash = useHash();
+  return (
+    <>
+      <nav>
+        <a href="#/artists">Artists</a> <a href="#/unsorted">Unsorted files</a> <a href="#/sources">Sources</a>
+      </nav>
+      <Page key={hash} hash={hash} />
+      <Health />
+    </>
+  );
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Sources />
-    <Health />
+    <App />
   </StrictMode>,
 );

@@ -1,0 +1,100 @@
+namespace safir
+
+priv fn flac(path: str, comments: Vec<str>) -> MemoryFile {
+    let body: Vec<u8> = []
+    for field in [0u32, comments.len().to_u32()] { body.push_u32_le(field) }
+    for comment in comments {
+        body.push_u32_le(comment.len().to_u32())
+        body.push_bytes(std.bytes.of_str(comment))
+    }
+    let bytes: Vec<u8> = std.bytes.of_str("fLaC")
+    bytes.push_u32_be(0x8400_0000 | body.len().to_u32())
+    bytes.push_bytes(body)
+    memory_file(path, bytes, .None)
+}
+
+test "the library groups tagged files into artists, albums and tracks, and lists the rest as unsorted" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_library"))?
+        defer pool.close()
+        let scans = std.sync.Channel.unbounded<Source>()
+        defer scans.release()
+        let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([
+            flac("a.flac", ["ARTIST=Guest", "ALBUMARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Ten", "TRACKNUMBER=10", "DISCNUMBER=1"]),
+            flac("b.flac", ["ARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Two", "TRACKNUMBER=02/11"]),
+            flac("c.flac", ["ALBUMARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Second disc", "TRACKNUMBER=1", "DISCNUMBER=2/2"]),
+            flac("d.flac", ["ALBUMARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Side A", "TRACKNUMBER=A1", "DISCNUMBER=1"]),
+            flac("z.flac", ["ALBUMARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Side B", "TRACKNUMBER=A0", "DISCNUMBER=1"]),
+            flac("loose.flac", ["ARTIST=björk", "TITLE=Loose"]),
+            flac("nameless.flac", ["ALBUMARTIST= ", "ALBUM=Nameless"]),
+            flac("odd.flac", ["ENCODER=Lavf"]),
+            music("plain.flac", "four"),
+            music("song.wav", "four"),
+        ]))
+        defer disk.release_mutex()
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Library.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_library")?
+            let sources = Sources.Http.Client { base: "http://local/api/sources" }
+            let library = Library.Http.Client { base: "http://local/api/library" }
+            let first = sources.add(NewSource { name: "First", path: "/memory" })?.id
+            let second = sources.add(NewSource { name: "Second", path: "/memory" })?.id
+            scope {
+                let worker = fork { provide { sql.pg.Pooled(pool) } { run_scans(scans) } }
+                defer worker.cancel()
+                let _ = sources.scan(first)?
+                assert scanned(sources)?.scan_status is .Completed
+                disk.with_mutex { mut files =>
+                    files = .Some([flac("e.flac", ["ARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Three", "TRACKNUMBER=3", "DATE=1993-07-05"])])
+                }
+                let _ = sources.scan(second)?
+                assert scanned(sources)?.scan_status is .Completed
+            }
+
+            for rebuilt in [false, true] {
+                if rebuilt { rebuild_views()? }
+                assert [artist.name.clone() for artist in library.artists()?] == ["AC/DC & Friends?", "björk", "Unknown"]
+                assert library.albums("AC/DC & Friends?")? == [Album { title: "100% Live" }]
+                assert library.albums("björk")? == [Album { title: "Unknown" }]
+                assert library.albums("Unknown")? == [Album { title: "Nameless" }, Album { title: "Unknown" }]
+                assert library.albums("Guest")?.is_empty()
+                let tracks = library.tracks("AC/DC & Friends?", "100% Live")?
+                assert [track.path.clone() for track in tracks] == ["b.flac", "e.flac", "a.flac", "z.flac", "d.flac", "c.flac"]
+                assert (tracks[2].title.clone(), tracks[2].artist.clone()) == (.Some("Ten"), .Some("Guest"))
+                assert [track.path.clone() for track in library.tracks("Unknown", "Unknown")?] == ["odd.flac"]
+                assert library.track(tracks[1].id)? == Track {
+                    id: file_id(second, "e.flac")?,
+                    library_artist: "AC/DC & Friends?",
+                    library_album: "100% Live",
+                    source: second.clone(),
+                    source_name: "Second",
+                    source_path: "/memory",
+                    path: "e.flac",
+                    size: 113,
+                    modified: "1970-01-01T00:00:01.5Z",
+                    tags: Tags {
+                        artist: .Some("AC/DC & Friends?"),
+                        album_artist: .None,
+                        album: .Some("100% Live"),
+                        title: .Some("Three"),
+                        track_number: .Some("3"),
+                        disc_number: .None,
+                        year: .Some("1993"),
+                        all: map_of([
+                            ("ARTIST", ["AC/DC & Friends?"]), ("ALBUM", ["100% Live"]), ("TITLE", ["Three"]),
+                            ("TRACKNUMBER", ["3"]), ("DATE", ["1993-07-05"]),
+                        ]),
+                    },
+                }
+                let unsorted = library.unsorted()?
+                assert [(file.source_name.clone(), file.path.clone(), file.size) for file in unsorted] == [("First", "plain.flac", 4), ("First", "song.wav", 4)]
+                assert http.call(.Get, "/api/library/tracks/${unsorted[0].id}").status == 404
+            }
+            assert http.call(.Get, "/api/library/tracks/missing").status == 404
+            assert http.call(.Get, "/api/library/albums").status == 400
+
+            sources.remove(first)?
+            assert library.unsorted()?.is_empty()
+            assert [artist.name.clone() for artist in library.artists()?] == ["AC/DC & Friends?"]
+        }
+    }
+}

@@ -20,7 +20,7 @@ priv struct Operation {
 }
 
 @derive(std.Json)
-priv struct Parameter { name: str, @std.Json(rename: "in") location: str = "path", required: bool = true, schema: std.json.Value }
+priv struct Parameter { name: str, @std.Json(rename: "in") location: str, required: bool, schema: std.json.Value }
 
 @derive(std.Json)
 priv struct Body { required: bool, content: Map<str, Media> }
@@ -38,8 +38,9 @@ pub fn openapi_document() -> str {
         let parameters: Vec<Parameter> = []
         let body: Option<Body> = .None
         for param in endpoint.params {
-            if param.location is .Path {
-                parameters.push(Parameter { name: param.name.clone(), schema: std.json.Value.parse("{\"type\":\"string\"}") ?? .Null })
+            if param.location is .Path | .Query {
+                let location = if param.location is .Path { "path" } else { "query" }
+                parameters.push(Parameter { name: param.name.clone(), location, required: param.required, schema: std.json.Value.parse("{\"type\":\"string\"}") ?? .Null })
             }
             if param.location is .Body { body = .Some(Body { required: param.required, content: content(param.type_name) }) }
         }
@@ -51,6 +52,7 @@ pub fn openapi_document() -> str {
         let failures = [
             ("UnreadablePath", http.status_of(UnreadablePath {}), "The server can't read the path"),
             ("UnknownSource", http.status_of(UnknownSource {}), "No such source"),
+            ("UnknownTrack", http.status_of(UnknownTrack {}), "No such track"),
             ("ScanRunning", http.status_of(ScanRunning {}), "The source has a running scan"),
         ]
         for (name, status, description) in failures {
@@ -63,10 +65,15 @@ pub fn openapi_document() -> str {
         paths.insert(endpoint.path.clone(), methods)
     }
     let schemas: Map<str, std.json.Value> = Map.new()
+    schemas.insert("Album", Album.json_schema())
+    schemas.insert("AlbumTrack", AlbumTrack.json_schema())
+    schemas.insert("Artist", Artist.json_schema())
     schemas.insert("File", File.json_schema())
     schemas.insert("HealthReport", HealthReport.json_schema())
     schemas.insert("NewSource", NewSource.json_schema())
     schemas.insert("Source", Source.json_schema())
+    schemas.insert("Track", Track.json_schema())
+    schemas.insert("UnsortedFile", UnsortedFile.json_schema())
     std.json.encode(Document { paths, components: Components { schemas } })
 }
 

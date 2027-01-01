@@ -21,6 +21,10 @@ pub fn rebuild_views() needs { sql.Db } fails { sql.Error, std.json.Bad } {
             size bigint NOT NULL,
             modified text NOT NULL,
             tags jsonb,
+            library_artist text GENERATED ALWAYS AS (CASE WHEN tags IS NOT NULL
+                THEN coalesce(nullif(btrim(tags->>'album_artist'), ''), nullif(btrim(tags->>'artist'), ''), 'Unknown') END) STORED,
+            library_album text GENERATED ALWAYS AS (CASE WHEN tags IS NOT NULL
+                THEN coalesce(nullif(btrim(tags->>'album'), ''), 'Unknown') END) STORED,
             UNIQUE (source, path)
         )")?
         let position: i64 = 0

@@ -2,6 +2,23 @@ namespace safir
 
 priv const OBSERVED_BATCH: u64 = 500
 
+pub fn start_scan(scans: std.sync.Channel<Source>, id: str) -> Source needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { UnknownSource, ScanRunning, Failed } {
+    loop {
+        let position = last_position() catch { e => fail failed("$e") }
+        let source = find_source(id)?
+        if source.scan_status is .Running { fail ScanRunning {} }
+        append([.ScanStarted { source: id.clone(), at: now() }], .Some(KeyQuery { keys: ["source:$id"], position })) catch {
+            // A scan can end, or the source go, after the read.
+            Conflict { .. } => continue,
+            e => fail failed("$e"),
+        }
+        let started = Source { scan_status: .Running, scan_failure: .None, ..source }
+        // A closed channel means Safir is stopping. It fails the scan when it next runs.
+        let _ = scans.send(started.clone())
+        return started
+    }
+}
+
 pub fn run_scans(requests: std.sync.Channel<Source>) needs { sql.Db, SourceFiles, TagReader, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio } {
     while (try requests.recv()) is .Ok(source) { scan(source) }
 }
@@ -20,7 +37,7 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, TagReader, std.tasks.T
     })
     // Without its last event a scan would count as running.
     while !std.tasks.scope_cancelled() {
-        try { append(last_events, .Some(removal_of(source.id)))?; return } catch {
+        try { append_unless_removed(source.id, last_events)?; return } catch {
             Conflict { .. } => return,
             e => std.sys.Stdio.eprintln("safir: can't record the end of a scan: $e"),
         }
@@ -68,9 +85,9 @@ priv fn record_files(source: Source) -> Vec<StoredEvent>
             .Some(file) => .FileChanged { id: file.id.clone(), source: source.id.clone(), path, size, modified, tags, embedded }
             .None => .FileSeen { id: file_id(source.id, path)?, source: source.id.clone(), path, size, modified, tags, embedded }
         })
-        if observed.len() == OBSERVED_BATCH { append(std.mem.take(mut observed), .Some(removal_of(source.id)))? }
+        if observed.len() == OBSERVED_BATCH { append_unless_removed(source.id, std.mem.take(mut observed))? }
     }
-    append(observed, .Some(removal_of(source.id)))?
+    append_unless_removed(source.id, observed)?
     // Only a completed scan can report a file gone.
     [.FileGone { id: file.id.clone(), source: source.id.clone(), path: file.path.clone() } for file in unseen.values()]
 }
@@ -91,6 +108,10 @@ priv fn walk_unless_removed(source: Source) -> Vec<FoundFile>
         } catch { e => { walk.cancel(); fail e } }
         walk.join()?
     }
+}
+
+priv fn append_unless_removed(source: str, events: Vec<StoredEvent>) needs { sql.Db } fails { sql.Error, Conflict } {
+    append(events, .Some(removal_of(source)))?
 }
 
 priv fn fail_if_removed(source: str) needs { sql.Db } fails { sql.Error, Conflict } {

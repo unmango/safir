@@ -23,9 +23,9 @@ pub fn rebuild_views() needs { sql.Db } fails { sql.Error, std.json.Bad } {
             tags jsonb,
             embedded jsonb,
             library_artist text GENERATED ALWAYS AS (CASE WHEN tags IS NOT NULL
-                THEN coalesce(nullif(btrim(tags->>'album_artist'), ''), nullif(btrim(tags->>'artist'), ''), 'Unknown') END) STORED,
+                THEN coalesce(nullif(btrim(tags->>'album_artist', E' \\t\\r\\n'), ''), nullif(btrim(tags->>'artist', E' \\t\\r\\n'), ''), 'Unknown') END) STORED,
             library_album text GENERATED ALWAYS AS (CASE WHEN tags IS NOT NULL
-                THEN coalesce(nullif(btrim(tags->>'album'), ''), 'Unknown') END) STORED,
+                THEN coalesce(nullif(btrim(tags->>'album', E' \\t\\r\\n'), ''), 'Unknown') END) STORED,
             UNIQUE (source, path)
         )")?
         let position: i64 = 0

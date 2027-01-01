@@ -75,8 +75,8 @@ pub layer Library.Live: Library needs { sql.Db, std.sys.Stdio } {
         sql"SELECT id, path, tags->>'artist' AS artist, tags->>'title' AS title,
                 tags->>'track_number' AS track_number, tags->>'disc_number' AS disc_number
             FROM files WHERE library_artist = $artist AND library_album = $album
-            ORDER BY coalesce(substring(tags->>'disc_number' FROM '^ *([0-9]{1,9})')::int, 1),
-                substring(tags->>'track_number' FROM '^ *([0-9]{1,9})')::int, tags->>'track_number', path, id".query_as<AlbumTrack>() catch { e => fail failed("$e") }
+            ORDER BY coalesce(substring(tags->>'disc_number' FROM '^ *0*([0-9]{1,9})')::int, 1),
+                substring(tags->>'track_number' FROM '^ *0*([0-9]{1,9})')::int, tags->>'track_number', path, id".query_as<AlbumTrack>() catch { e => fail failed("$e") }
     }
 
     fn track(id: str) -> Track fails { UnknownTrack, Failed } {

@@ -20,14 +20,14 @@ test "the library groups tagged files into artists, albums and tracks, and lists
         let scans = std.sync.Channel.unbounded<Source>()
         defer scans.release()
         let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([
-            flac("a.flac", ["ARTIST=Guest", "ALBUMARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Ten", "TRACKNUMBER=10", "DISCNUMBER=1"]),
+            flac("a.flac", ["ARTIST=Guest", "ALBUMARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Ten", "TRACKNUMBER=0000000010", "DISCNUMBER=1"]),
             flac("b.flac", ["ARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Two", "TRACKNUMBER=02/11"]),
             flac("c.flac", ["ALBUMARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Second disc", "TRACKNUMBER=1", "DISCNUMBER=2/2"]),
             flac("d.flac", ["ALBUMARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Side A", "TRACKNUMBER=A1", "DISCNUMBER=1"]),
             flac("z.flac", ["ALBUMARTIST=AC/DC & Friends?", "ALBUM=100% Live", "TITLE=Side B", "TRACKNUMBER=A0", "DISCNUMBER=1"]),
             flac("loose.flac", ["ARTIST=björk", "TITLE=Loose"]),
             memory_file("m.mp3", id3(3, 0, b"TPE1\0\0\0\x11\0\0\0AC/DC & Friends?TALB\0\0\0\x0a\0\0\x00100% LiveTRCK\0\0\0\x04\0\0\x004/9"), .None),
-            flac("nameless.flac", ["ALBUMARTIST= ", "ALBUM=Nameless"]),
+            flac("nameless.flac", ["ALBUMARTIST= \t\n", "ALBUM=Nameless"]),
             flac("odd.flac", ["ENCODER=Lavf"]),
             music("plain.flac", "four"),
             music("song.wav", "four"),

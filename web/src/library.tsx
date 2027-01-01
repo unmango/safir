@@ -95,7 +95,7 @@ export function AlbumTracks({ artist, album }: { artist: string; album: string }
                     <td>{track.disc_number}</td>
                     <td>{track.track_number}</td>
                     <td>
-                      <a href={link('track', { id: track.id })}>{track.title ?? track.path}</a>
+                      <a href={link('track', { id: track.id })}>{track.title?.trim() || track.path}</a>
                     </td>
                     <td>{track.artist}</td>
                   </tr>
@@ -120,7 +120,7 @@ export function TrackDetails({ id }: { id: string }) {
       <Loaded request={() => getApiLibraryTracksById({ path: { id } })}>
         {({ library_artist: artist, library_album: album, tags, ...file }) => (
           <>
-            <h1>{tags.title ?? file.path}</h1>
+            <h1>{tags.title?.trim() || file.path}</h1>
             <p>
               <a href={link('albums', { artist })}>{artist}</a>, <a href={link('tracks', { artist, album })}>{album}</a>
             </p>

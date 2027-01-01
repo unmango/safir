@@ -12,12 +12,20 @@ priv layer Sources.Empty: Sources {
     fn files(_id: str) -> Vec<File> { [] }
 }
 
+priv layer Library.Empty: Library {
+    fn artists() -> Vec<Artist> { [] }
+    fn albums(_artist: str) -> Vec<Album> { [] }
+    fn tracks(_artist: str, _album: str) -> Vec<AlbumTrack> { [] }
+    fn track(_id: str) -> Track fails { UnknownTrack } { fail UnknownTrack {} }
+    fn unsorted() -> Vec<UnsortedFile> { [] }
+}
+
 priv layer Blobs.Empty: Blobs {
     fn bytes(_sha256: str) -> Vec<u8> fails { UnknownBlob } { fail UnknownBlob {} }
 }
 
 test "the web UI serves its page and leaves API paths to the API" {
-    provide { std.sys.MemFs, FixedHealth, Sources.Empty, Blobs.Empty, Api.Live, Api.Http.App, WebUi("/dist") } {
+    provide { std.sys.MemFs, FixedHealth, Sources.Empty, Library.Empty, Blobs.Empty, Api.Live, Api.Http.App, WebUi("/dist") } {
         std.sys.Fs.make_dir_all("/dist/assets")?
         std.sys.write_text("/dist/index.html", "<title>Safir</title>")?
         std.sys.write_text("/dist/assets/app.js", "let a")?

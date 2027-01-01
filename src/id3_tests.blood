@@ -52,7 +52,7 @@ test "a scan records the tags of MP3 files, and every MP3 file it can't read wit
         memory.push(memory_file("with-tags-v2.4.mp3", v4, .None))
         let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some(memory))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_id3")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id

@@ -17,7 +17,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict, sql.Error, std.
         defer pool.close()
         let scans = std.sync.Channel.unbounded<Source>()
         defer scans.release()
-        provide { sql.pg.Pooled(pool), DirectoryFiles, EmbeddedTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, WebUi("web/dist") } {
+        provide { sql.pg.Pooled(pool), DirectoryFiles, EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, WebUi("web/dist") } {
             migrate()?
             rebuild_views()?
             fail_interrupted_scans()?

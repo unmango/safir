@@ -42,8 +42,8 @@ priv struct StillRunning {}
 
 priv fn scanned(sources: Sources.Http.Client) -> Source needs { http.Call, std.sys.Clock } fails { http.ClientError, StillRunning } {
     for _ in 0..500 {
-        let source = sources.list()?[0].clone()
-        if !(source.scan_status is .Running) { return source }
+        let listed = sources.list()?
+        if !listed.any({ source => source.scan_status is .Running }) { return listed[0].clone() }
         std.sys.Clock.sleep(std.time.millis(10))
     }
     fail StillRunning {}
@@ -57,7 +57,7 @@ test "a scan records every file in the source" {
         defer scans.release()
         let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([music("b.flac", "four"), music("a/a.mp3", "")]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_scans")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let added = sources.add(NewSource { name: "Memory", path: "/memory" })?
@@ -107,7 +107,7 @@ test "a later scan records only what changed" {
             music("grown.flac", "four"), music("moved.flac", "four"), music("same.flac", "four"), music("touched.flac", "four"),
         ]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_rescans")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
@@ -172,7 +172,7 @@ test "a scan records the tags of FLAC files, and every file it can't read withou
             memory_file("truncated.flac", flac[..100].to_vec(), .None),
         ]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_tags")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
@@ -250,7 +250,7 @@ test "a scan keeps a FLAC file's cover art, audio details and every other block"
         flac.push_bytes(tagged[42..])
         let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([memory_file("a.flac", flac, .None), memory_file("b.flac", flac, .None)]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_embedded")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let blobs = Blobs.Http.Client { base: "http://local/api/blobs" }
@@ -299,7 +299,7 @@ test "a source runs one scan at a time, and a restart fails the one it interrupt
         // Nothing takes a scan from here, so the first one keeps running.
         let scans = std.sync.Channel.unbounded<Source>()
         defer scans.release()
-        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_one_scan")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Music", path: "/tmp" })?.id
@@ -355,7 +355,7 @@ test "removing a source stops its scan from reading more files" {
         defer reading.release()
         let resume = std.sync.Channel.unbounded<bool>()
         defer resume.release()
-        provide { sql.pg.Pooled(pool), SlowFiles(reading, resume), EmbeddedTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), SlowFiles(reading, resume), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_removal_reading")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Slow", path: "/slow" })?.id
@@ -382,7 +382,7 @@ test "removing a source stops its scan and drops its files, and keeps its stored
         defer scans.release()
         let walking = std.sync.Channel.unbounded<bool>()
         defer walking.release()
-        provide { sql.pg.Pooled(pool), EndlessFiles(walking), EmbeddedTags, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), EndlessFiles(walking), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_removal")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let endless = sources.add(NewSource { name: "Endless", path: "/endless" })?.id

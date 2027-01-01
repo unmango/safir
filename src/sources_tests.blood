@@ -29,7 +29,7 @@ test "a source is added and listed" {
         defer pool.close()
         let scans = std.sync.Channel.unbounded<Source>()
         defer scans.release()
-        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_sources")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let source = sources.add(NewSource { name: "Music", path: "/tmp" })?
@@ -45,7 +45,7 @@ test "a source whose path the server can't read is rejected" {
         defer pool.close()
         let scans = std.sync.Channel.unbounded<Source>()
         defer scans.release()
-        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_unreadable")?
             for path in ["/no/such/directory", "/etc/hostname", "tmp", ""] {
                 let source = NewSource { name: "Gone", path: path.clone() }
@@ -80,7 +80,7 @@ test "stored events stay readable, and current code stores them the same way" {
         defer pool.close()
         let scans = std.sync.Channel.unbounded<Source>()
         defer scans.release()
-        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), DirectoryFiles, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_stored_events")?
             let fixture = std.sys.Fs.read_text("src/stored_events.json")?
             let _ = sql"INSERT INTO stored_events (type, data, keys)
@@ -116,9 +116,13 @@ test "stored events stay readable, and current code stores them the same way" {
                 blocks: [Block { kind: "4", size: 208, sha256: "cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34" }],
             }
             assert sources.files(id)? == [
-                File { id: file_id(id, path)?, path, size: 31415999, modified: "2026-12-31T09:30:00Z", tags: .None, embedded: .None },
-                File { id: file_id(id, tagged)?, path: tagged, size: 269, modified: "2026-12-31T10:30:00Z", tags: .Some(tags), embedded: .Some(embedded) },
+                File { id: file_id(id, path)?, path: path.clone(), size: 31415999, modified: "2026-12-31T09:30:00Z", tags: .None, embedded: .None },
+                File { id: file_id(id, tagged)?, path: tagged.clone(), size: 269, modified: "2026-12-31T10:30:00Z", tags: .Some(tags), embedded: .Some(embedded) },
             ]
+
+            let library = Library.Http.Client { base: "http://local/api/library" }
+            assert [track.path.clone() for track in library.tracks("Björk & Guests", "Début")?] == [tagged]
+            assert [file.path.clone() for file in library.unsorted()?] == [path]
 
             let variants = StoredEvent.json_schema().get("oneOf")?.len()
             assert sql"SELECT count(DISTINCT type) FROM stored_events".scalar<u64>()? == variants
@@ -136,7 +140,7 @@ test "stored events stay readable, and current code stores them the same way" {
 test "the OpenAPI document describes every operation" {
     let document = openapi_document()
     let _ = std.json.Value.parse(document)?
-    for path in ["/api/health", "/api/sources", "/api/sources/{id}", "/api/sources/{id}/scans", "/api/sources/{id}/files", "/api/blobs/{sha256}", "/api/openapi.json"] { assert document.contains("\"$path\"") }
+    for path in ["/api/health", "/api/sources", "/api/sources/{id}", "/api/sources/{id}/scans", "/api/sources/{id}/files", "/api/blobs/{sha256}", "/api/library/tracks/{id}", "/api/openapi.json"] { assert document.contains("\"$path\"") }
     let schemas = document.split("\"schemas\":")[1].clone()
     for reference in document.split("#/components/schemas/").slice(1, document.split("#/components/schemas/").len()) {
         assert schemas.contains("\"${reference.split("\"")[0]}\":")

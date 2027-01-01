@@ -1,0 +1,93 @@
+namespace safir
+
+@derive(std.Json, std.JsonSchema, sql.Row, Eq, Show)
+pub struct Artist { pub name: str }
+
+@derive(std.Json, std.JsonSchema, sql.Row, Eq, Show)
+pub struct Album { pub title: str }
+
+@derive(std.Json, std.JsonSchema, sql.Row, Eq, Show)
+pub struct AlbumTrack {
+    pub id: str,
+    pub path: str,
+    pub artist: Option<str>,
+    pub title: Option<str>,
+    pub track_number: Option<str>,
+    pub disc_number: Option<str>,
+}
+
+@derive(std.Json, std.JsonSchema, sql.Row, Eq, Show)
+pub struct Track {
+    pub id: str,
+    pub library_artist: str,
+    pub library_album: str,
+    pub source: str,
+    pub source_name: str,
+    pub source_path: str,
+    pub path: str,
+    pub size: u64,
+    pub modified: str,
+    pub tags: Tags,
+}
+
+@derive(std.Json, std.JsonSchema, sql.Row, Eq, Show)
+pub struct UnsortedFile { pub id: str, pub source: str, pub source_name: str, pub path: str, pub size: u64, pub modified: str }
+
+@derive(Copy, Show)
+pub struct UnknownTrack {}
+
+impl http.Status for UnknownTrack {
+    fn status(_e: Self) -> u16 { 404 }
+}
+
+// Artists and albums are query parameters because a name can hold a slash or be "..".
+@derive(http.Api)
+pub service Library {
+    @http.get(path: "/artists")
+    fn artists() -> Vec<Artist> fails { Failed }
+
+    @http.get(path: "/albums")
+    fn albums(artist: str) -> Vec<Album> fails { Failed }
+
+    @http.get(path: "/tracks")
+    fn tracks(artist: str, album: str) -> Vec<AlbumTrack> fails { Failed }
+
+    @http.get(path: "/tracks/{id}")
+    fn track(id: str) -> Track fails { UnknownTrack, Failed }
+
+    @http.get(path: "/unsorted")
+    fn unsorted() -> Vec<UnsortedFile> fails { Failed }
+}
+
+pub layer Library.Live: Library needs { sql.Db, std.sys.Stdio } {
+    fn artists() -> Vec<Artist> fails { Failed } {
+        sql"SELECT library_artist AS name FROM files WHERE tags IS NOT NULL
+            GROUP BY library_artist ORDER BY lower(library_artist), library_artist".query_as<Artist>() catch { e => fail failed("$e") }
+    }
+
+    fn albums(artist: str) -> Vec<Album> fails { Failed } {
+        sql"SELECT library_album AS title FROM files WHERE library_artist = $artist
+            GROUP BY library_album ORDER BY lower(library_album), library_album".query_as<Album>() catch { e => fail failed("$e") }
+    }
+
+    fn tracks(artist: str, album: str) -> Vec<AlbumTrack> fails { Failed } {
+        // Tags are free text such as "02/11", and more than 9 digits could overflow an int.
+        sql"SELECT id, path, tags->>'artist' AS artist, tags->>'title' AS title,
+                tags->>'track_number' AS track_number, tags->>'disc_number' AS disc_number
+            FROM files WHERE library_artist = $artist AND library_album = $album
+            ORDER BY coalesce(substring(tags->>'disc_number' FROM '^ *0*([0-9]{1,9})')::int, 1),
+                substring(tags->>'track_number' FROM '^ *0*([0-9]{1,9})')::int, tags->>'track_number', path, id".query_as<AlbumTrack>() catch { e => fail failed("$e") }
+    }
+
+    fn track(id: str) -> Track fails { UnknownTrack, Failed } {
+        let track = sql"SELECT f.id, f.library_artist, f.library_album, f.source, s.name AS source_name, s.path AS source_path,
+                f.path, f.size, f.modified, f.tags::text AS tags
+            FROM files f JOIN sources s ON s.id = f.source WHERE f.id = $id AND f.tags IS NOT NULL".query_opt<Track>() catch { e => fail failed("$e") }
+        track ?? fail UnknownTrack {}
+    }
+
+    fn unsorted() -> Vec<UnsortedFile> fails { Failed } {
+        sql"SELECT f.id, f.source, s.name AS source_name, f.path, f.size, f.modified
+            FROM files f JOIN sources s ON s.id = f.source WHERE f.tags IS NULL ORDER BY s.name, s.id, f.path".query_as<UnsortedFile>() catch { e => fail failed("$e") }
+    }
+}

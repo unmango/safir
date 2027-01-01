@@ -277,7 +277,7 @@ test "a scan keeps a FLAC file's cover art, audio details and every other block"
 
                 // What a Safir before this one stored.
                 let old = files[0].clone()
-                append([.FileChanged { id: old.id, source: id.clone(), path: old.path, size: old.size, modified: old.modified, tags: .None, embedded: .None }], .None)?
+                append([.FileChanged { id: old.id, source: id.clone(), path: old.path, size: old.size, modified: old.modified, tags: .None, embedded: .None, revision: .None }], .None)?
                 let before = last_position()?
                 for _ in 0..2 {
                     let _ = sources.scan(id)?
@@ -287,6 +287,96 @@ test "a scan keeps a FLAC file's cover art, audio details and every other block"
                 assert last_position()? == before + 5
                 rebuild_views()?
                 assert sources.files(id)? == files
+            }
+        }
+    }
+}
+
+test "a scan reads an unchanged file again only after a failed read or an older reader" {
+    provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
+        let pool = sql.pg.Pool.open_url(store_url("test_revisions"))?
+        defer pool.close()
+        let scans = std.sync.Channel.unbounded<Source>()
+        defer scans.release()
+        let flac = std.sys.Fs.read("src/tagged.flac")?
+        let damaged = flac.clone()
+        damaged[0] = 0
+        let mp3 = std.sys.Fs.read("src/tagged-v2.3.mp3")?
+        let untagged = Vec.filled(mp3.len(), 0u8)
+        untagged[0] = 0xff
+        untagged[1] = 0xfb
+        let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([
+            memory_file("damaged.flac", damaged, .None),
+            memory_file("denied.flac", flac, .Some(.Denied)),
+            memory_file("newer.flac", flac, .None),
+            memory_file("older-damaged.flac", flac, .None),
+            memory_file("older-denied.flac", flac, .None),
+            memory_file("older-untagged.mp3", mp3, .None),
+            memory_file("unnumbered.flac", flac, .None),
+        ]))
+        defer disk.release_mutex()
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+            create_store("test_revisions")?
+            let sources = Sources.Http.Client { base: "http://local/api/sources" }
+            let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
+            scope {
+                let worker = fork { provide { sql.pg.Pooled(pool) } { run_scans(scans) } }
+                defer worker.cancel()
+                let _ = sources.scan(id)?
+                assert scanned(sources)?.scan_status is .Completed
+                let first = sources.files(id)?
+                let (tags, embedded) = (first[3].tags.clone(), first[3].embedded.clone())
+                assert tags.is_some() && embedded.is_some()
+
+                let (newer, older_damaged, older_denied, unnumbered) = (first[2].clone(), first[3].clone(), first[4].clone(), first[6].clone())
+                let older_untagged = first[5].clone()
+                assert older_untagged.embedded.clone().map({ move e => e.pictures.len() }) == .Some(1)
+                append([
+                    .FileRead { id: older_damaged.id, source: id.clone(), path: older_damaged.path, tags: .None, embedded: .None, revision: .Some(0) },
+                    .FileRead { id: older_denied.id, source: id.clone(), path: older_denied.path, tags: .None, embedded: .None, revision: .Some(0) },
+                    .FileRead { id: older_untagged.id, source: id.clone(), path: older_untagged.path, tags: .None, embedded: .None, revision: .Some(0) },
+                    .FileChanged { id: newer.id.clone(), source: id.clone(), path: newer.path.clone(), size: newer.size, modified: newer.modified, tags: .None, embedded: .None, revision: .Some(99) },
+                    .FileRead { id: newer.id, source: id.clone(), path: newer.path, tags: .None, embedded: .None, revision: .Some(99) },
+                    .FileChanged { id: unnumbered.id, source: id.clone(), path: unnumbered.path, size: unnumbered.size, modified: unnumbered.modified, tags: .None, embedded: embedded.clone(), revision: .None },
+                ], .None)?
+                disk.with_mutex { mut files =>
+                    files = .Some([
+                        memory_file("damaged.flac", flac, .None),
+                        memory_file("denied.flac", flac, .Some(.Denied)),
+                        memory_file("newer.flac", flac, .None),
+                        memory_file("older-damaged.flac", damaged, .None),
+                        memory_file("older-denied.flac", flac, .Some(.Denied)),
+                        memory_file("older-untagged.mp3", untagged, .None),
+                        memory_file("unnumbered.flac", flac, .None),
+                    ])
+                }
+                let before = last_position()?
+                for _ in 0..2 {
+                    let _ = sources.scan(id)?
+                    assert scanned(sources)?.scan_status is .Completed
+                }
+                // Two events for each scan, and one each for the damaged and the untagged file.
+                assert last_position()? == before + 6
+                let second = sources.files(id)?
+                assert [(file.tags.clone(), file.embedded.clone()) for file in second] == [
+                    (.None, .None),
+                    (.None, .None),
+                    (.None, .None),
+                    (tags.clone(), embedded.clone()),
+                    (tags.clone(), embedded.clone()),
+                    (first[5].tags.clone(), first[5].embedded.clone()),
+                    (.None, embedded.clone()),
+                ]
+                rebuild_views()?
+                assert sources.files(id)? == second
+
+                disk.with_mutex { mut files =>
+                    files = .Some([memory_file(path, if path.ends_with(".mp3") { mp3 } else { flac }, .None) for path in ["damaged.flac", "denied.flac", "newer.flac", "older-damaged.flac", "older-denied.flac", "older-untagged.mp3", "unnumbered.flac"]])
+                }
+                let _ = sources.scan(id)?
+                assert scanned(sources)?.scan_status is .Completed
+                assert last_position()? == before + 10
+                assert [file.tags.is_some() for file in sources.files(id)?] == [false, true, false, true, true, true, false]
             }
         }
     }

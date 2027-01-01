@@ -27,12 +27,15 @@ Only ever add entries to it, one or more for each new stored event type.
 `nix build` builds the server and the web UI, and `nix build .#image` builds the container image with nix2container.
 After changing `web/yarn.lock` or `package.lock`, update the matching hash in `nix/package.nix`.
 
-The Blood version is pinned in `package.blood` and `nix/blood.nix`.
-To upgrade, change both, with the archive hashes from the release's `SHA256SUMS.txt`, then run `blood pkg update`.
-Then match the AWS-LC archives in `nix/package.nix` to the ones Blood's `pkg/crypto/awslc/package.blood` names.
+Blood and its AWS-LC archive come from the `blood` flake input, https://gitea.thecluster.io/nix/blood.
+To upgrade, run `nix flake update blood`, set `toolchain` in `package.blood` to the same version, then run `blood pkg update` and update the `bloodDeps` hash in `nix/package.nix`.
 
 release-please opens a release pull request from the Conventional Commits on `main`.
 Merging it tags `v<version>` and publishes the image and the chart to ghcr.io.
+
+## Designing the web UI
+
+Read `docs/design.md` before you design or change a page in `web/`.
 
 ## Writing Blood
 
@@ -40,7 +43,7 @@ Blood is pre-1.0 and changes between releases, so learn it from the pinned toolc
 Before writing or editing `.blood` files, read the agent skill that ships with it:
 
 ```sh
-cat "$(dirname "$(realpath "$(command -v blood)")")/share/skill/SKILL.md"
+cat "$(dirname "$(realpath "$(command -v blood)")")/../lib/blood/share/skill/SKILL.md"
 ```
 
 Run `blood guide` for syntax and laws, `blood guide std` for standard library signatures, and `blood guide list` for all topics.

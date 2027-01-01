@@ -103,5 +103,20 @@
     "type": "FileRead",
     "data": { "id": "35ef9eea-8f85-546f-b530-8f3097a33810", "source": "019b7304-6c00-7000-8000-000000000001", "path": "Artist/Album/02 Human Behaviour.flac", "tags": { "artist": "Björk", "album_artist": "Björk & Guests", "album": "Début", "title": "Human Behaviour", "track_number": "1/11", "disc_number": "1", "year": "1993", "all": { "ARTIST": ["Björk", "Nellee Hooper"], "GENRE": ["Electronic"] } }, "embedded": { "audio": { "sample_rate": 44100, "channels": 2, "bits_per_sample": 16, "samples": 11289600, "md5": "f02884708fcf8bd140972750508140e6" }, "pictures": [{ "kind": 3, "mime": "image/jpeg", "description": "Cover", "width": 600, "height": 600, "depth": 24, "colors": 0, "size": 48213, "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" }], "blocks": [{ "kind": "4", "size": 208, "sha256": "cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34" }] } },
     "keys": ["source:019b7304-6c00-7000-8000-000000000001", "file:35ef9eea-8f85-546f-b530-8f3097a33810"]
+  },
+  {
+    "type": "FileSeen",
+    "data": { "id": "d4d9574d-e0a4-55de-b844-5b583675afa0", "source": "019b7304-6c00-7000-8000-000000000001", "path": "Artist/Album/03 Venus.mp3", "size": 1024, "modified": "2026-12-31T11:30:00Z", "revision": 1 },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001", "file:d4d9574d-e0a4-55de-b844-5b583675afa0"]
+  },
+  {
+    "type": "FileChanged",
+    "data": { "id": "d4d9574d-e0a4-55de-b844-5b583675afa0", "source": "019b7304-6c00-7000-8000-000000000001", "path": "Artist/Album/03 Venus.mp3", "size": 2048, "modified": "2026-12-31T12:30:00Z", "revision": 1 },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001", "file:d4d9574d-e0a4-55de-b844-5b583675afa0"]
+  },
+  {
+    "type": "FileRead",
+    "data": { "id": "35ef9eea-8f85-546f-b530-8f3097a33810", "source": "019b7304-6c00-7000-8000-000000000001", "path": "Artist/Album/02 Human Behaviour.flac", "revision": 1 },
+    "keys": ["source:019b7304-6c00-7000-8000-000000000001", "file:35ef9eea-8f85-546f-b530-8f3097a33810"]
   }
 ]

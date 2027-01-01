@@ -1,0 +1,96 @@
+namespace safir
+
+priv fn id3_tags(bytes: [u8]) -> Option<Tags> {
+    let frames = id3_frames(bytes)?
+    if frames.is_empty() { return .None }
+    .Some(Tags {
+        artist: first(frames, ["TPE1"]),
+        album_artist: first(frames, ["TPE2"]),
+        album: first(frames, ["TALB"]),
+        title: first(frames, ["TIT2"]),
+        track_number: first(frames, ["TRCK"]),
+        disc_number: first(frames, ["TPOS"]),
+        year: year(first(frames, ["TDRC", "TYER"])),
+        all: frames,
+    })
+}
+
+priv fn id3_frames(bytes: [u8]) -> Option<Map<str, Vec<str>>> {
+    let file = std.bytes.Reader.new(bytes)
+    if file.take(3)? != b"ID3" { return .None }
+    let version = file.u8()?
+    if version != 3 && version != 4 { return .None }
+    file.skip(1)?
+    let flags = file.u8()?
+    let body = file.take(syncsafe(file.u32_be()?)?)?
+    let unsynchronised = flags & 0x80 != 0
+    // Version 2.4 frame sizes count the bytes unsynchronisation added.
+    let content = if version == 3 && unsynchronised { resynchronised(body) } else { body.to_vec() }
+    let reader = std.bytes.Reader.new(content)
+    if flags & 0x40 != 0 {
+        let peek = reader
+        let size = peek.u32_be()?
+        reader.skip(if version == 4 { syncsafe(size)? } else { size.to_u64() + 4 })?
+    }
+    let frames: Map<str, Vec<str>> = Map.new()
+    let budget = MAX_TAG_BYTES
+    while reader.remaining() >= 10 && reader.peek_u8() != .Some(0) {
+        let id = reader.take(4)?
+        let size = reader.u32_be()?
+        let frame_flags = reader.u16_be()?
+        let data = reader.take(if version == 4 { syncsafe(size)? } else { size.to_u64() })?
+        if id[0] != 'T' || data.len() > budget { continue }
+        let text = if version == 4 && (unsynchronised || frame_flags & 0x02 != 0) { resynchronised(data) } else { data.to_vec() }
+        let values = id3_text(text, version, frame_flags) ?? continue
+        budget -= data.len()
+        let (name, start) = if id == b"TXXX" { ("TXXX:${std.text.upper(values[0])}", 1u64) } else { (storable(id), 0u64) }
+        for value in values[start..] { if !value.is_empty() { add_value(mut frames, name, value) } }
+    }
+    .Some(frames)
+}
+
+/// `None` for a compressed or encrypted frame, or an unknown encoding.
+priv fn id3_text(content: [u8], version: u8, flags: u16) -> Option<Vec<str>> {
+    let (unreadable, grouped, has_length) = if version == 4 { (0x0cu16, 0x40u16, 0x01u16) } else { (0xc0u16, 0x20u16, 0u16) }
+    if flags & unreadable != 0 { return .None }
+    let reader = std.bytes.Reader.new(content)
+    if flags & grouped != 0 { reader.skip(1)? }
+    if flags & has_length != 0 { reader.skip(4)? }
+    let encoding = reader.u8()?
+    let bytes = reader.take(reader.remaining())?
+    let text = match encoding {
+        0 => latin1(bytes),
+        1 | 2 => utf16(bytes, encoding == 2 || bytes.starts_with(b"\xfe\xff")),
+        3 => std.text.from_utf8_lossy(bytes),
+        _ => return .None,
+    }
+    // Every value can start with its own byte order mark.
+    .Some(text.replace("\u{FEFF}", "").split("\0"))
+}
+
+priv fn latin1(bytes: [u8]) -> str {
+    let text = ""
+    for byte in bytes { text.push_scalar(byte.to_u32()) }
+    text
+}
+
+priv fn utf16(bytes: [u8], big_endian: bool) -> str {
+    let rest = std.bytes.Reader.new(bytes)
+    let units: Vec<u16> = []
+    while (if big_endian { rest.u16_be() } else { rest.u16_le() }) is .Some(unit) { units.push(unit) }
+    std.utf16.utf16_to_utf8_lossy(units)
+}
+
+priv fn syncsafe(size: u32) -> Option<u64> {
+    if size & 0x8080_8080 != 0 { return .None }
+    .Some(((size & 0x7f) | (size >> 1 & 0x3f80) | (size >> 2 & 0x1f_c000) | (size >> 3 & 0xfe0_0000)).to_u64())
+}
+
+priv fn resynchronised(bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..bytes.len() {
+        if i > 0 && bytes[i] == 0 && bytes[i - 1] == 0xff { continue }
+        out.push(bytes[i])
+    }
+    out
+}

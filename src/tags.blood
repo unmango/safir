@@ -11,6 +11,7 @@ pub struct Tags {
     @std.Json(omit_empty: true) pub disc_number: Option<str>,
     @std.Json(omit_empty: true) pub year: Option<str>,
     /// Every value in the file's order, by upper-case name.
+    /// An MP3 file's names are its frame ids, such as `TPE1`, and `TXXX:` with the description for a custom tag.
     @std.Json(omit_empty: true) pub all: Map<str, Vec<str>>,
 }
 
@@ -30,23 +31,28 @@ pub shareable service TagReader {
     fn tags(bytes: [u8]) -> Option<Tags>
 }
 
-pub layer FlacTags: TagReader {
-    fn reads(path: str) -> bool { std.text.lower(path).ends_with(".flac") }
-
-    fn tags(bytes: [u8]) -> Option<Tags> {
-        let comments = flac_comments(bytes)?
-        if comments.is_empty() { return .None }
-        .Some(Tags {
-            artist: first(comments, ["ARTIST"]),
-            album_artist: first(comments, ["ALBUMARTIST", "ALBUM ARTIST"]),
-            album: first(comments, ["ALBUM"]),
-            title: first(comments, ["TITLE"]),
-            track_number: first(comments, ["TRACKNUMBER"]),
-            disc_number: first(comments, ["DISCNUMBER"]),
-            year: year(first(comments, ["DATE"])),
-            all: comments,
-        })
+pub layer EmbeddedTags: TagReader {
+    fn reads(path: str) -> bool {
+        let name = std.text.lower(path)
+        name.ends_with(".flac") || name.ends_with(".mp3")
     }
+
+    fn tags(bytes: [u8]) -> Option<Tags> { if bytes.starts_with(b"fLaC") { flac_tags(bytes) } else { id3_tags(bytes) } }
+}
+
+priv fn flac_tags(bytes: [u8]) -> Option<Tags> {
+    let comments = flac_comments(bytes)?
+    if comments.is_empty() { return .None }
+    .Some(Tags {
+        artist: first(comments, ["ARTIST"]),
+        album_artist: first(comments, ["ALBUMARTIST", "ALBUM ARTIST"]),
+        album: first(comments, ["ALBUM"]),
+        title: first(comments, ["TITLE"]),
+        track_number: first(comments, ["TRACKNUMBER"]),
+        disc_number: first(comments, ["DISCNUMBER"]),
+        year: year(first(comments, ["DATE"])),
+        all: comments,
+    })
 }
 
 priv fn flac_comments(bytes: [u8]) -> Option<Map<str, Vec<str>>> {
@@ -69,17 +75,22 @@ priv fn vorbis_comments(block: std.bytes.Reader) -> Option<Map<str, Vec<str>>> {
     for _ in 0..reader.u32_le()? {
         let bytes = reader.take(reader.u32_le()?.to_u64())?
         if bytes.len() > budget { continue }
-        // Postgres can't store a NUL in JSON.
-        let comment = std.text.from_utf8_lossy(bytes).replace("\0", "\u{FFFD}")
+        let comment = storable(bytes)
         let pair = comment.split_once("=") ?? continue
         if pair.after.is_empty() { continue }
         budget -= bytes.len()
-        let name = std.text.upper(pair.before)
-        let values = comments.remove(name) ?? []
-        values.push(pair.after.clone())
-        comments.insert(name, values)
+        add_value(mut comments, std.text.upper(pair.before), pair.after)
     }
     .Some(comments)
+}
+
+// Postgres can't store a NUL in JSON.
+priv fn storable(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes).replace("\0", "\u{FFFD}") }
+
+priv fn add_value(mut all: Map<str, Vec<str>>, name: str, value: str) {
+    let values = all.remove(name) ?? []
+    values.push(value.clone())
+    all.insert(name.clone(), values)
 }
 
 priv fn first(comments: Map<str, Vec<str>>, names: Vec<str>) -> Option<str> {

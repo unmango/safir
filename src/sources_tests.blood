@@ -17,6 +17,12 @@ priv fn conflicts(event: StoredEvent, unless: KeyQuery) -> bool needs { sql.Db }
     try { append([event.clone()], .Some(unless.clone()))?; false } catch { Conflict { .. } => true, _ => ? }
 }
 
+priv fn map_of(entries: Vec<(str, Vec<str>)>) -> Map<str, Vec<str>> {
+    let map: Map<str, Vec<str>> = Map.new()
+    for (name, values) in entries { map.insert(name.clone(), values.clone()) }
+    map
+}
+
 test "a source is added and listed" {
     provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let pool = sql.pg.Pool.open_url(store_url("test_sources"))?
@@ -102,10 +108,11 @@ test "stored events stay readable, and current code stores them the same way" {
                 track_number: .Some("1/11"),
                 disc_number: .Some("1"),
                 year: .Some("1993"),
+                all: map_of([("ARTIST", ["Björk", "Nellee Hooper"]), ("GENRE", ["Electronic"])]),
             }
             assert sources.files(id)? == [
                 File { id: file_id(id, path)?, path, size: 31415999, modified: "2026-12-31T09:30:00Z", tags: .None },
-                File { id: file_id(id, tagged)?, path: tagged, size: 268, modified: "2026-12-31T09:30:00Z", tags: .Some(tags) },
+                File { id: file_id(id, tagged)?, path: tagged, size: 269, modified: "2026-12-31T10:30:00Z", tags: .Some(tags) },
             ]
 
             let variants = StoredEvent.json_schema().get("oneOf")?.len()

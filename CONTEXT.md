@@ -21,7 +21,7 @@ A fact a scan saw in a source: a file seen, changed or gone. Every stored event 
 _Avoid_: change, update, mutation
 
 **Tag**:
-A text field embedded in a music file: artist, album artist, album, title, track number, disc number, year. v0.1.0 reads tags from FLAC and MP3 files. Safir records other files without tags.
+A text field embedded in a music file. Safir stores every tag it reads, and names seven for the library: artist, album artist, album, title, track number, disc number, year. v0.1.0 reads tags from FLAC and MP3 files. Safir records other files without tags.
 _Avoid_: metadata (when you mean embedded fields), label
 
 **Library**:

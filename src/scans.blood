@@ -32,7 +32,8 @@ priv fn record_files(source: Source) -> Vec<StoredEvent>
     needs { sql.Db, SourceFiles, TagReader, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
 {
     let unseen: Map<str, File> = Map.new()
-    for file in sql"SELECT id, path, size, modified, tags::text FROM files WHERE source = ${source.id}".query_as<File>()? {
+    // Tags can be large, and a scan never compares them.
+    for file in sql"SELECT id, path, size, modified, NULL::text AS tags FROM files WHERE source = ${source.id}".query_as<File>()? {
         unseen.insert(file.path.clone(), file.clone())
     }
     let observed: Vec<StoredEvent> = []

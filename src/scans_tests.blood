@@ -156,7 +156,7 @@ test "a scan records the tags of FLAC files, and every other file without tags" 
         let flac = std.sys.Fs.read("src/tagged.flac")?
         let with_nul = flac.clone()
         with_nul[std.bytes.find(flac, 0, flac.len(), b"Human")] = 0
-        let long = "TITLE=${"a".repeat(5000)}"
+        let long = "TITLE=${"a".repeat(MAX_TAG_BYTES)}"
         let long_title: Vec<u8> = std.bytes.of_str("fLaC")
         long_title.push_u32_be(0x8400_0000 | (long.len() + 12).to_u32())
         for field in [0u32, 1, long.len().to_u32()] { long_title.push_u32_le(field) }
@@ -189,11 +189,22 @@ test "a scan records the tags of FLAC files, and every other file without tags" 
                     track_number: .Some("1/11"),
                     disc_number: .Some("1"),
                     year: .Some("1993"),
+                    all: map_of([
+                        ("ARTIST", ["Björk", "Nellee Hooper"]),
+                        ("ALBUMARTIST", ["Björk & Guests"]),
+                        ("ALBUM", ["Début"]),
+                        ("TITLE", ["Human Behaviour"]),
+                        ("TRACKNUMBER", ["1/11"]),
+                        ("DISCNUMBER", ["1"]),
+                        ("DATE", ["1993-07-05"]),
+                    ]),
                 }
+                let replaced = Tags { title: .Some("\u{FFFD}uman Behaviour"), ..tags.clone() }
+                replaced.all.insert("TITLE", ["\u{FFFD}uman Behaviour"])
                 assert [(file.path.clone(), file.tags.clone()) for file in sources.files(id)?] == [
                     ("denied.flac", .None),
                     ("long.flac", .None),
-                    ("nul.flac", .Some(Tags { title: .None, ..tags.clone() })),
+                    ("nul.flac", .Some(replaced)),
                     ("other.flac", .None),
                     ("song.wav", .None),
                     ("tagged.FLAC", .Some(tags.clone())),

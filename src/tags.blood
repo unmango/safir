@@ -24,6 +24,9 @@ impl sql.FromVal for Tags {
 // `pg` rejects messages over 64 MiB, and one rejected event fails the whole scan.
 priv const MAX_TAG_BYTES: u64 = 1048576
 
+priv const FLAC_REVISION: u32 = 1
+priv const MP3_REVISION: u32 = 1
+
 /// What a file holds besides its tags.
 @derive(std.Json, std.JsonSchema, Eq, Show)
 pub struct Embedded {
@@ -79,22 +82,36 @@ impl sql.FromVal for Embedded {
 pub struct Contents { pub tags: Option<Tags>, pub embedded: Option<Embedded>, pub blobs: Vec<Blob> }
 
 pub shareable service TagReader {
-    /// Saves a scan from reading files this adapter finds nothing in.
-    fn reads(path: str) -> bool
+    /// Counts up when this adapter reads more from the file's format. `None` if it reads nothing from it.
+    fn revision(path: str) -> Option<u32>
+
+    /// Whether another read of an unchanged file would find nothing new. `read_by` is the revision that read it last.
+    fn is_current(path: str, read_by: Option<u32>, has_embedded: bool) -> bool
 
     fn contents(bytes: [u8]) -> Contents
 }
 
 pub layer EmbeddedTags: TagReader {
-    fn reads(path: str) -> bool {
-        let name = std.text.lower(path)
-        name.ends_with(".flac") || name.ends_with(".mp3")
+    fn revision(path: str) -> Option<u32> { revision_of(path) }
+
+    fn is_current(path: str, read_by: Option<u32>, has_embedded: bool) -> bool {
+        let wanted = revision_of(path) ?? return true
+        // Safir 0.1.0 stored no revision, and nothing embedded for a file it couldn't read.
+        let stored = read_by ?? if has_embedded { 1u32 } else { 0u32 }
+        stored >= wanted
     }
 
     fn contents(bytes: [u8]) -> Contents {
         if bytes.starts_with(b"fLaC") { return flac_contents(bytes) }
         id3_contents(bytes) ?? Contents { tags: .None, embedded: .None, blobs: [] }
     }
+}
+
+priv fn revision_of(path: str) -> Option<u32> {
+    let name = std.text.lower(path)
+    if name.ends_with(".flac") { return .Some(FLAC_REVISION) }
+    if name.ends_with(".mp3") { return .Some(MP3_REVISION) }
+    .None
 }
 
 priv fn flac_contents(bytes: [u8]) -> Contents {

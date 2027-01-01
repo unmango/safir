@@ -32,6 +32,10 @@ _Avoid_: properties, artwork (when you mean every picture)
 The bytes of a picture or a block, named by their SHA-256. A stored event names a blob instead of holding it. See ADR 0005.
 _Avoid_: attachment, asset
 
+**Revision**:
+A number the tag reader raises when it can read more from a file format. Each format has its own. A file event holds the revision that read the file, and a scan reads an unchanged file again if an older revision read it. See ADR 0005.
+_Avoid_: version (when you mean the reader's)
+
 **Library**:
 The view of every file's tags as artists, albums and tracks. Safir rebuilds it from stored events, so it holds nothing of its own.
 _Avoid_: catalog, collection, database

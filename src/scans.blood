@@ -28,12 +28,14 @@ priv fn scan(source: Source) needs { sql.Db, SourceFiles, TagReader, std.tasks.T
     }
 }
 
+@derive(sql.Row)
+priv struct KnownFile { id: str, path: str, size: u64, modified: str, revision: Option<u32>, has_embedded: bool }
+
 priv fn record_files(source: Source) -> Vec<StoredEvent>
     needs { sql.Db, SourceFiles, TagReader, std.tasks.Tasks, std.sys.Stdio } fails { sql.Error, Conflict, std.sys.IoError, std.Malformed }
 {
-    let unseen: Map<str, File> = Map.new()
-    // Tags can be large, and a scan never compares them.
-    for file in sql"SELECT id, path, size, modified, NULL::text AS tags, embedded::text FROM files WHERE source = ${source.id}".query_as<File>()? {
+    let unseen: Map<str, KnownFile> = Map.new()
+    for file in sql"SELECT id, path, size, modified, revision, embedded IS NOT NULL AS has_embedded FROM files WHERE source = ${source.id}".query_as<KnownFile>()? {
         unseen.insert(file.path.clone(), file.clone())
     }
     let observed: Vec<StoredEvent> = []
@@ -45,28 +47,29 @@ priv fn record_files(source: Source) -> Vec<StoredEvent>
         let (path, size, modified) = (file.path.clone(), file.size, std.time.format_rfc3339(file.modified))
         let known = unseen.remove(path)
         let unchanged = known is .Some(file) && file.size == size && file.modified == modified
-        // An older Safir may have left out what this one keeps.
-        let is_complete = !TagReader.reads(path) || (known is .Some(file) && file.embedded.is_some())
-        if unchanged && is_complete { continue }
-        let bytes: Vec<u8> = if TagReader.reads(path) {
+        if unchanged && known is .Some(file) && TagReader.is_current(path, file.revision, file.has_embedded) { continue }
+        let revision = TagReader.revision(path)
+        let bytes: Vec<u8> = if revision.is_some() {
             fail_if_removed(source.id)?
             SourceFiles.read(source.path, path) catch {
                 // Deleted since the walk.
                 std.sys.IoError { kind: .NotFound, .. } => continue,
                 e => {
                     std.sys.Stdio.eprintln("safir: can't read tags: $e")
+                    if unchanged { continue }
+                    // The next scan tries again.
+                    revision = .None
                     []
                 }
             }
         } else { [] }
         let contents = TagReader.contents(bytes)
-        if unchanged && contents.embedded is .None { continue }
         save_blobs(contents.blobs)?
         let (tags, embedded) = (contents.tags.clone(), contents.embedded.clone())
         observed.push(match known {
-            .Some(file) if unchanged => .FileRead { id: file.id.clone(), source: source.id.clone(), path, tags, embedded }
-            .Some(file) => .FileChanged { id: file.id.clone(), source: source.id.clone(), path, size, modified, tags, embedded }
-            .None => .FileSeen { id: file_id(source.id, path)?, source: source.id.clone(), path, size, modified, tags, embedded }
+            .Some(file) if unchanged => .FileRead { id: file.id.clone(), source: source.id.clone(), path, tags, embedded, revision }
+            .Some(file) => .FileChanged { id: file.id.clone(), source: source.id.clone(), path, size, modified, tags, embedded, revision }
+            .None => .FileSeen { id: file_id(source.id, path)?, source: source.id.clone(), path, size, modified, tags, embedded, revision }
         })
         if observed.len() == OBSERVED_BATCH { append(std.mem.take(mut observed), .Some(removal_of(source.id)))? }
     }

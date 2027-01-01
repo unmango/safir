@@ -57,7 +57,7 @@ test "a scan records every file in the source" {
         defer scans.release()
         let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([music("b.flac", "four"), music("a/a.mp3", "")]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_scans")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let added = sources.add(NewSource { name: "Memory", path: "/memory" })?
@@ -107,7 +107,7 @@ test "a later scan records only what changed" {
             music("grown.flac", "four"), music("moved.flac", "four"), music("same.flac", "four"), music("touched.flac", "four"),
         ]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_rescans")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
@@ -147,7 +147,7 @@ test "a later scan records only what changed" {
     }
 }
 
-test "a scan records the tags of FLAC files, and every other file without tags" {
+test "a scan records the tags of FLAC files, and every file it can't read without tags" {
     provide { std.sys.Host, std.tasks.PoolTasks, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live } {
         let pool = sql.pg.Pool.open_url(store_url("test_tags"))?
         defer pool.close()
@@ -172,7 +172,7 @@ test "a scan records the tags of FLAC files, and every other file without tags" 
             memory_file("truncated.flac", flac[..100].to_vec(), .None),
         ]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_tags")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Memory", path: "/memory" })?.id
@@ -250,7 +250,7 @@ test "a scan keeps a FLAC file's cover art, audio details and every other block"
         flac.push_bytes(tagged[42..])
         let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([memory_file("a.flac", flac, .None), memory_file("b.flac", flac, .None)]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_embedded")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let blobs = Blobs.Http.Client { base: "http://local/api/blobs" }
@@ -325,7 +325,7 @@ priv layer EndlessFiles(walking: std.sync.Channel<bool>): SourceFiles needs { st
             let _ = walking.send(true)
             while !std.tasks.scope_cancelled() { std.tasks.sleep(std.time.seconds(1)) ?? () }
         }
-        [FoundFile { path: "a.mp3", size: 0, modified: std.time.Timestamp { ns: 0 } }]
+        [FoundFile { path: "a.wav", size: 0, modified: std.time.Timestamp { ns: 0 } }]
     }
 
     fn read(root: str, _path: str) -> Vec<u8> fails { std.sys.IoError } { fail std.sys.io(.NotFound, root) }
@@ -355,7 +355,7 @@ test "removing a source stops its scan from reading more files" {
         defer reading.release()
         let resume = std.sync.Channel.unbounded<bool>()
         defer resume.release()
-        provide { sql.pg.Pooled(pool), SlowFiles(reading, resume), FlacTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), SlowFiles(reading, resume), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_removal_reading")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let id = sources.add(NewSource { name: "Slow", path: "/slow" })?.id
@@ -382,7 +382,7 @@ test "removing a source stops its scan and drops its files, and keeps its stored
         defer scans.release()
         let walking = std.sync.Channel.unbounded<bool>()
         defer walking.release()
-        provide { sql.pg.Pooled(pool), EndlessFiles(walking), FlacTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), EndlessFiles(walking), EmbeddedTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_removal")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let endless = sources.add(NewSource { name: "Endless", path: "/endless" })?.id

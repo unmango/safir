@@ -22,6 +22,7 @@ pub fn rebuild_views() needs { sql.Db } fails { sql.Error, std.json.Bad } {
             modified text NOT NULL,
             tags jsonb,
             embedded jsonb,
+            revision bigint,
             library_artist text GENERATED ALWAYS AS (CASE WHEN tags IS NOT NULL
                 THEN coalesce(nullif(btrim(tags->>'album_artist', E' \\t\\r\\n'), ''), nullif(btrim(tags->>'artist', E' \\t\\r\\n'), ''), 'Unknown') END) STORED,
             library_album text GENERATED ALWAYS AS (CASE WHEN tags IS NOT NULL
@@ -63,16 +64,18 @@ priv fn update_views(tx: sql.Tx, event: StoredEvent) needs { sql.Db } fails { sq
         .ScanFailed { source, reason, .. } => {
             let _ = tx.exec(sql"UPDATE sources SET scan_status = 'failed', scan_failure = $reason WHERE id = $source")?
         }
-        .FileSeen { id, source, path, size, modified, tags, embedded } => {
-            let _ = tx.exec(sql"INSERT INTO files (id, source, path, size, modified, tags, embedded)
-                VALUES ($id, $source, $path, $size, $modified, ${json(tags)}::jsonb, ${json(embedded)}::jsonb)")?
+        .FileSeen { id, source, path, size, modified, tags, embedded, revision } => {
+            let _ = tx.exec(sql"INSERT INTO files (id, source, path, size, modified, tags, embedded, revision)
+                VALUES ($id, $source, $path, $size, $modified, ${json(tags)}::jsonb, ${json(embedded)}::jsonb, $revision)")?
         }
-        .FileChanged { id, size, modified, tags, embedded, .. } => {
+        .FileChanged { id, size, modified, tags, embedded, revision, .. } => {
             let _ = tx.exec(sql"UPDATE files SET size = $size, modified = $modified, tags = ${json(tags)}::jsonb,
-                embedded = ${json(embedded)}::jsonb WHERE id = $id")?
+                embedded = ${json(embedded)}::jsonb, revision = $revision WHERE id = $id")?
         }
-        .FileRead { id, tags, embedded, .. } => {
-            let _ = tx.exec(sql"UPDATE files SET tags = ${json(tags)}::jsonb, embedded = ${json(embedded)}::jsonb WHERE id = $id")?
+        .FileRead { id, tags, embedded, revision, .. } => {
+            let _ = tx.exec(sql"UPDATE files SET tags = coalesce(${json(tags)}::jsonb, tags),
+                embedded = coalesce(nullif(${json(embedded)}::jsonb, '{}'), embedded, ${json(embedded)}::jsonb),
+                revision = $revision WHERE id = $id")?
         }
         .FileGone { id, .. } => {
             let _ = tx.exec(sql"DELETE FROM files WHERE id = $id")?

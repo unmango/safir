@@ -3,7 +3,6 @@ namespace safir
 // `pg` rejects messages over 64 MiB, and an ID3 frame can hold 256 MiB.
 priv const MAX_FRAME_BYTES: u64 = 16777216
 
-/// `None` leaves the file for a later Safir to read again.
 priv fn id3_contents(bytes: [u8]) -> Option<Contents> {
     let contents = Contents { tags: .None, embedded: .None, blobs: [] }
     let embedded = Embedded { audio: .None, pictures: [], blocks: [] }

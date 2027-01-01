@@ -8,10 +8,10 @@ pub enum StoredEvent {
     ScanStarted { source: str, at: str },
     ScanCompleted { source: str, at: str },
     ScanFailed { source: str, at: str, reason: str },
-    FileSeen { id: str, source: str, path: str, size: u64, modified: str, @std.Json(omit_empty: true) tags: Option<Tags>, @std.Json(omit_empty: true) embedded: Option<Embedded> },
-    FileChanged { id: str, source: str, path: str, size: u64, modified: str, @std.Json(omit_empty: true) tags: Option<Tags>, @std.Json(omit_empty: true) embedded: Option<Embedded> },
-    /// An unchanged file that a later Safir read more from.
-    FileRead { id: str, source: str, path: str, @std.Json(omit_empty: true) tags: Option<Tags>, @std.Json(omit_empty: true) embedded: Option<Embedded> },
+    FileSeen { id: str, source: str, path: str, size: u64, modified: str, @std.Json(omit_empty: true) tags: Option<Tags>, @std.Json(omit_empty: true) embedded: Option<Embedded>, @std.Json(omit_empty: true) revision: Option<u32> },
+    FileChanged { id: str, source: str, path: str, size: u64, modified: str, @std.Json(omit_empty: true) tags: Option<Tags>, @std.Json(omit_empty: true) embedded: Option<Embedded>, @std.Json(omit_empty: true) revision: Option<u32> },
+    /// An unchanged file that Safir read again. Without tags or embedded data, it found none.
+    FileRead { id: str, source: str, path: str, @std.Json(omit_empty: true) tags: Option<Tags>, @std.Json(omit_empty: true) embedded: Option<Embedded>, @std.Json(omit_empty: true) revision: Option<u32> },
     FileGone { id: str, source: str, path: str },
 }
 

@@ -240,9 +240,13 @@ test "a scan keeps a FLAC file's cover art, audio details and every other block"
         for text in ["image/jpeg", "Front"] { cover.push_u32_be(text.len().to_u32()); cover.push_bytes(std.bytes.of_str(text)) }
         for field in [600u32, 500, 24, 0, image.len().to_u32()] { cover.push_u32_be(field) }
         cover.push_bytes(image)
+        let wordy: Vec<u8> = []
+        for field in [3u32, 0, MAX_TAG_BYTES.to_u32()] { wordy.push_u32_be(field) }
+        wordy.push_bytes(std.bytes.of_str("a".repeat(MAX_TAG_BYTES)))
+        for _ in 0..5 { wordy.push_u32_be(0) }
         // The signature and the stream info come first.
         let flac = tagged[..42].to_vec()
-        for block in [flac_block(6, cover), flac_block(1, b"\0\0"), flac_block(6, b"damaged"), flac_block(2, b"app data")] { flac.push_bytes(block) }
+        for block in [flac_block(6, cover), flac_block(1, b"\0\0"), flac_block(6, b"damaged"), flac_block(6, wordy), flac_block(2, b"app data")] { flac.push_bytes(block) }
         flac.push_bytes(tagged[42..])
         let disk = std.sync.Shared.new_mutex<Option<Vec<MemoryFile>>>(.Some([memory_file("a.flac", flac, .None), memory_file("b.flac", flac, .None)]))
         defer disk.release_mutex()
@@ -267,8 +271,8 @@ test "a scan keeps a FLAC file's cover art, audio details and every other block"
                     size: image.len(), sha256: std.enc.hex_32(std.crypto.sha256(image)),
                 }]
                 assert blobs.bytes(embedded.pictures[0].sha256)? == image.to_vec()
-                assert [block.kind.clone() for block in embedded.blocks] == ["6", "2", "4"]
-                assert blobs.bytes(embedded.blocks[1].sha256)? == b"app data".to_vec()
+                assert [block.kind.clone() for block in embedded.blocks] == ["6", "6", "2", "4"]
+                assert blobs.bytes(embedded.blocks[2].sha256)? == b"app data".to_vec()
                 assert http.call(.Get, "/api/blobs/missing").status == 404
 
                 // What a Safir before this one stored.

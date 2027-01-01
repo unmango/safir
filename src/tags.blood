@@ -90,6 +90,7 @@ pub layer FlacTags: TagReader {
     fn contents(bytes: [u8]) -> Contents {
         let contents = Contents { tags: .None, embedded: .None, blobs: [] }
         let embedded = Embedded { audio: .None, pictures: [], blocks: [] }
+        let budget = MAX_TAG_BYTES
         let reader = std.bytes.Reader.new(bytes)
         let last = reader.take(4) != .Some(b"fLaC")
         while !last {
@@ -103,7 +104,8 @@ pub layer FlacTags: TagReader {
                 1 | 3 => continue,
                 _ => {
                     if kind == 4 && contents.tags is .None { contents.tags = flac_tags(block) }
-                    if kind == 6 && picture(block) is .Some((picture, blob)) {
+                    if kind == 6 && picture(block) is .Some((picture, blob)) && block.len() - picture.size <= budget {
+                        budget -= block.len() - picture.size
                         embedded.pictures.push(picture)
                         contents.blobs.push(blob)
                         continue

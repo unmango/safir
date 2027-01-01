@@ -20,8 +20,12 @@ priv layer Library.Empty: Library {
     fn unsorted() -> Vec<UnsortedFile> { [] }
 }
 
+priv layer Blobs.Empty: Blobs {
+    fn bytes(_sha256: str) -> Vec<u8> fails { UnknownBlob } { fail UnknownBlob {} }
+}
+
 test "the web UI serves its page and leaves API paths to the API" {
-    provide { std.sys.MemFs, FixedHealth, Sources.Empty, Library.Empty, Api.Live, Api.Http.App, WebUi("/dist") } {
+    provide { std.sys.MemFs, FixedHealth, Sources.Empty, Library.Empty, Blobs.Empty, Api.Live, Api.Http.App, WebUi("/dist") } {
         std.sys.Fs.make_dir_all("/dist/assets")?
         std.sys.write_text("/dist/index.html", "<title>Safir</title>")?
         std.sys.write_text("/dist/assets/app.js", "let a")?

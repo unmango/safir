@@ -23,42 +23,145 @@ impl sql.FromVal for Tags {
 // `pg` rejects messages over 64 MiB, and one rejected event fails the whole scan.
 priv const MAX_TAG_BYTES: u64 = 1048576
 
+/// What a file holds besides its tags.
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub struct Embedded {
+    @std.Json(omit_empty: true) pub audio: Option<Audio>,
+    @std.Json(omit_empty: true) pub pictures: Vec<Picture>,
+    @std.Json(omit_empty: true) pub blocks: Vec<Block>,
+}
+
+/// A zero means the file doesn't say. The duration is `samples / sample_rate` seconds.
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub struct Audio {
+    pub sample_rate: u32,
+    pub channels: u32,
+    pub bits_per_sample: u32,
+    /// Per channel.
+    pub samples: u64,
+    /// Of the decoded audio.
+    @std.Json(omit_empty: true) pub md5: Option<str>,
+}
+
+/// A zero means the file doesn't say.
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub struct Picture {
+    /// The number FLAC and ID3 share, such as 3 for a front cover.
+    pub kind: u32,
+    pub mime: str,
+    pub description: str,
+    pub width: u32,
+    pub height: u32,
+    pub depth: u32,
+    pub colors: u32,
+    pub size: u64,
+    /// Names the blob that holds the image.
+    pub sha256: str,
+}
+
+/// Metadata kept as the file has it, so a later Safir can read more from it without the file.
+@derive(std.Json, std.JsonSchema, Eq, Show)
+pub struct Block {
+    /// The block type number in a FLAC file.
+    pub kind: str,
+    pub size: u64,
+    /// Names the blob that holds the block.
+    pub sha256: str,
+}
+
+impl sql.FromVal for Embedded {
+    fn from_val(v: sql.Val) -> Embedded fails { sql.Error } {
+        std.json.decode<Embedded>(sql.FromVal.from_val(v)?) ?? fail sql.Error.Decode
+    }
+}
+
+pub struct Contents { pub tags: Option<Tags>, pub embedded: Option<Embedded>, pub blobs: Vec<Blob> }
+
 pub shareable service TagReader {
-    /// Saves a scan from reading files this adapter has no tags for.
+    /// Saves a scan from reading files this adapter finds nothing in.
     fn reads(path: str) -> bool
 
-    fn tags(bytes: [u8]) -> Option<Tags>
+    fn contents(bytes: [u8]) -> Contents
 }
 
 pub layer FlacTags: TagReader {
     fn reads(path: str) -> bool { std.text.lower(path).ends_with(".flac") }
 
-    fn tags(bytes: [u8]) -> Option<Tags> {
-        let comments = flac_comments(bytes)?
-        if comments.is_empty() { return .None }
-        .Some(Tags {
-            artist: first(comments, ["ARTIST"]),
-            album_artist: first(comments, ["ALBUMARTIST", "ALBUM ARTIST"]),
-            album: first(comments, ["ALBUM"]),
-            title: first(comments, ["TITLE"]),
-            track_number: first(comments, ["TRACKNUMBER"]),
-            disc_number: first(comments, ["DISCNUMBER"]),
-            year: year(first(comments, ["DATE"])),
-            all: comments,
-        })
+    fn contents(bytes: [u8]) -> Contents {
+        let contents = Contents { tags: .None, embedded: .None, blobs: [] }
+        let embedded = Embedded { audio: .None, pictures: [], blocks: [] }
+        let budget = MAX_TAG_BYTES
+        let reader = std.bytes.Reader.new(bytes)
+        let last = reader.take(4) != .Some(b"fLaC")
+        while !last {
+            let header = reader.u32_be() ?? break
+            last = header >> 31 == 1
+            let block = reader.take((header & 0xff_ffff).to_u64()) ?? break
+            let kind = (header >> 24) & 0x7f
+            match kind {
+                0 => { embedded.audio = stream_info(block) }
+                // Padding and the seek table.
+                1 | 3 => continue,
+                _ => {
+                    if kind == 4 && contents.tags is .None { contents.tags = flac_tags(block) }
+                    if kind == 6 && picture(block) is .Some((picture, blob)) && block.len() - picture.size <= budget {
+                        budget -= block.len() - picture.size
+                        embedded.pictures.push(picture)
+                        contents.blobs.push(blob)
+                        continue
+                    }
+                    let blob = Blob.of(block)
+                    embedded.blocks.push(Block { kind: "$kind", size: block.len(), sha256: blob.sha256.clone() })
+                    contents.blobs.push(blob)
+                }
+            }
+        }
+        if embedded.audio.is_some() { contents.embedded = .Some(embedded) }
+        contents
     }
 }
 
-priv fn flac_comments(bytes: [u8]) -> Option<Map<str, Vec<str>>> {
-    let reader = std.bytes.Reader.new(bytes)
-    if reader.take(4)? != b"fLaC" { return .None }
-    while true {
-        let header = reader.u32_be()?
-        let block = std.bytes.Reader.new(reader.take((header & 0xff_ffff).to_u64())?)
-        if (header >> 24) & 0x7f == 4 { return vorbis_comments(block) }
-        if header >> 31 == 1 { return .None }
-    }
-    .None
+priv fn stream_info(block: [u8]) -> Option<Audio> {
+    let reader = std.bytes.Reader.new(block)
+    // The block and frame sizes only help a decoder.
+    reader.skip(10)?
+    let packed = reader.u64_be()?
+    .Some(Audio {
+        sample_rate: (packed >> 44).to_u32(),
+        channels: ((packed >> 41) & 0x7).to_u32() + 1,
+        bits_per_sample: ((packed >> 36) & 0x1f).to_u32() + 1,
+        samples: packed & 0xf_ffff_ffff,
+        md5: .Some(std.enc.hex_str(reader.take(16)?)),
+    })
+}
+
+priv fn picture(block: [u8]) -> Option<(Picture, Blob)> {
+    let reader = std.bytes.Reader.new(block)
+    let kind = reader.u32_be()?
+    let mime = storable(reader.take(reader.u32_be()?.to_u64())?)
+    let description = storable(reader.take(reader.u32_be()?.to_u64())?)
+    let (width, height, depth, colors) = (reader.u32_be()?, reader.u32_be()?, reader.u32_be()?, reader.u32_be()?)
+    let image = reader.take(reader.u32_be()?.to_u64())?
+    let blob = Blob.of(image)
+    .Some((Picture { kind, mime, description, width, height, depth, colors, size: image.len(), sha256: blob.sha256.clone() }, blob))
+}
+
+// Postgres can't store a NUL in JSON.
+priv fn storable(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes).replace("\0", "\u{FFFD}") }
+
+priv fn flac_tags(block: [u8]) -> Option<Tags> {
+    let comments = vorbis_comments(std.bytes.Reader.new(block))?
+    if comments.is_empty() { return .None }
+    .Some(Tags {
+        artist: first(comments, ["ARTIST"]),
+        album_artist: first(comments, ["ALBUMARTIST", "ALBUM ARTIST"]),
+        album: first(comments, ["ALBUM"]),
+        title: first(comments, ["TITLE"]),
+        track_number: first(comments, ["TRACKNUMBER"]),
+        disc_number: first(comments, ["DISCNUMBER"]),
+        year: year(first(comments, ["DATE"])),
+        all: comments,
+    })
 }
 
 priv fn vorbis_comments(block: std.bytes.Reader) -> Option<Map<str, Vec<str>>> {
@@ -69,8 +172,7 @@ priv fn vorbis_comments(block: std.bytes.Reader) -> Option<Map<str, Vec<str>>> {
     for _ in 0..reader.u32_le()? {
         let bytes = reader.take(reader.u32_le()?.to_u64())?
         if bytes.len() > budget { continue }
-        // Postgres can't store a NUL in JSON.
-        let comment = std.text.from_utf8_lossy(bytes).replace("\0", "\u{FFFD}")
+        let comment = storable(bytes)
         let pair = comment.split_once("=") ?? continue
         if pair.after.is_empty() { continue }
         budget -= bytes.len()

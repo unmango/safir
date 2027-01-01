@@ -32,7 +32,7 @@ test "the library groups tagged files into artists, albums and tracks, and lists
             music("song.wav", "four"),
         ]))
         defer disk.release_mutex()
-        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Library.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
+        provide { sql.pg.Pooled(pool), MemoryFiles(disk), FlacTags, Health.Live, Sources.Live(scans), Library.Live, Blobs.Live, Api.Live, Api.Http.App, http.Call.Loopback } {
             create_store("test_library")?
             let sources = Sources.Http.Client { base: "http://local/api/sources" }
             let library = Library.Http.Client { base: "http://local/api/library" }

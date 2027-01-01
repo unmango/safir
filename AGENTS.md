@@ -30,10 +30,23 @@ After changing `web/yarn.lock` or `package.lock`, update the matching hash in `n
 The Blood version is pinned in `package.blood` and `nix/blood.nix`.
 To upgrade, change both, with the archive hashes from the release's `SHA256SUMS.txt`, then run `blood pkg update`.
 Then match the AWS-LC archives in `nix/package.nix` to the ones Blood's `pkg/crypto/awslc/package.blood` names.
-`blood guide` documents the language, and `blood show NAME` prints a symbol's source.
 
 release-please opens a release pull request from the Conventional Commits on `main`.
 Merging it tags `v<version>` and publishes the image and the chart to ghcr.io.
+
+## Writing Blood
+
+Blood is pre-1.0 and changes between releases, so learn it from the pinned toolchain, not from memory.
+Before writing or editing `.blood` files, read the agent skill that ships with it:
+
+```sh
+cat "$(dirname "$(realpath "$(command -v blood)")")/share/skill/SKILL.md"
+```
+
+Run `blood guide` for syntax and laws, `blood guide std` for standard library signatures, and `blood guide list` for all topics.
+`blood guide style`, `naming` and `traps` cover idioms and common mistakes.
+`blood show NAME` prints a symbol's source.
+Run `make check` and `make test` after edits.
 
 ## Agent skills
 
